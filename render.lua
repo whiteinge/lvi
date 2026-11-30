@@ -114,7 +114,7 @@ function M.frame(ed)
   local lb = ed.opts.linebreak
   local folds = ed.folds or {}
   local hasfolds = ed.opts.foldenable and folds[1] ~= nil
-  local foldsgr = ed.hlstyles and ed.hlstyles["Folded"]   -- :hi Folded ... (optional theme)
+  local foldsgr = ed.hlstyles["Folded"]               -- :hi Folded ... (optional theme)
   local nl = buf:nlines()
   local hidx = hl_index(ed)
   local out = { term.hide, term.home }
@@ -234,7 +234,7 @@ function M.frame(ed)
     -- The message (left half) can carry a theme group (:msge -> "Error"): style
     -- just its columns, like fold_summary. Un-themed -> plain, so the text stays
     -- legible either way.
-    local msgsgr = ed.message and ed.message_hl and ed.hlstyles and ed.hlstyles[ed.message_hl]
+    local msgsgr = ed.message and ed.message_hl and ed.hlstyles[ed.message_hl]
     local ivs = (msgsgr and msgsgr ~= "") and { { 0, lw, msgsgr, 0 } } or nil
     out[#out + 1] = disp.slice(line, ts, 0, cols, ivs, spk)
   end
