@@ -1332,6 +1332,36 @@ describe("ex.dispatch", function()
       expect(ed.buf:get()).to.equal({ "X one", "X two", "bar" })
     end)
 
+    -- Which spellings an ex reads as a line break differs per ex, so the
+    -- property is stated without naming one: the break lands, or the command
+    -- is refused and nothing changes. Never a third outcome.
+    it("a quoted line break either lands or is refused, per the ex's own reading", function()
+      if not have_ex then return end
+      for _, cmd in ipairs({ "s/;/\\\r/", "s/;/\r/", "s/;/\\\n/" }) do
+        local ed = ed_with("a;b")
+        local msg, s = ex.dispatch(ed, cmd)
+        if s == "ok" then expect(ed.buf:get()).to.equal({ "a", "b" })
+        else
+          expect(msg:find("line break", 1, true)).to.exist()
+          expect(ed.buf:get()).to.equal({ "a;b" })
+        end
+      end
+    end)
+
+    it("leaves a multi-line command's bare newlines alone", function()
+      if not have_ex then return end
+      local ed = ed_with("a\nb")
+      local _, s = ex.dispatch(ed, "1a\nnew\n.")
+      expect(s).to.equal("ok")
+      expect(ed.buf:get()).to.equal({ "a", "new", "b" })
+    end)
+
+    it(":sysex sends a quoted line break unchecked", function()
+      if not have_ex then return end
+      local _, s = ex.dispatch(ed_with("a;b"), "sysex s/;/\\\r/")
+      expect(s).to.equal("ok")
+    end)
+
     it("runs :g (global) through ex", function()
       if not have_ex then return end
       local ed = ed_with("keep\ndrop me\nkeep2\ndrop again")

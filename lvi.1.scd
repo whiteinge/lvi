@@ -390,8 +390,11 @@ Typed characters are inserted; *Esc* returns to normal mode. Line editing:
 	system *ex* untouched, so you spell a line break the way your *ex* reads
 	one. The traditional ex (nvi, the heirloom ex-vi) takes the classic
 	*:%s/x/\\*^V^M*/g*, as well as POSIX's backslash and newline
-	(*:%s/x/\\*^V^J*/g*). Vim's *ex* ends a command at either raw byte, so
-	there use its *\\r* (*:%s/x/\\r/g*).
+	(*:%s/x/\\*^V^J*/g*). Vim's *ex* reads neither as a line break, so there
+	use its *\\r* (*:%s/x/\\r/g*). lvi checks before it sends: the first time
+	a command carries a quoted *^M* or backslash-*^J* it tries that spelling on
+	a scratch line, and if no line break comes back the command is refused with
+	a message and the buffer is untouched. *sysex* skips the check.
 	POSIX asks for a *^* on
 	screen while it waits for the character; lvi shows nothing, because the
 	renderer has no way to draw a glyph that isn't in the buffer.
@@ -1081,7 +1084,9 @@ spaces and tabs included.
 	table -- the pin for scripts that need ex's semantics for a name lvi also
 	owns (e.g. *sysex 2d* is ex's delete with ex's addressing), immune to lvi
 	claiming more names later. Same limits as all delegation: output is
-	discarded, and a failing command is a safe no-op.
+	discarded, and a failing command is a safe no-op. Verbatim includes a
+	quoted *^M* or *^J*: the line-break check described under *Ctrl-V* does not
+	run here.
 
 ## Shelling out -- which verb
 

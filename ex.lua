@@ -591,6 +591,19 @@ end
 -- even on success and hides stderr), so a bad command is a safe no-op rather than
 -- a message -- reach for ex directly if you need to see why. The one hard failure
 -- we do catch is ex being unrunnable. One splice = one undo.
+--
+-- do_ex is the VERBATIM path (:sysex). The fallthrough goes through
+-- delegate_ex below, which first refuses a quoted line break this ex won't read.
+local function run_ex(ed, exe, text, script)
+  local tmp, sf = vpath.tmp(), vpath.tmp()      -- carries buffer text: keep it private
+  local wf = io.open(tmp, "wb"); wf:write(text); wf:close()
+  wf = io.open(sf, "wb"); wf:write(script, "\n"); wf:close()
+  local _, code = run_capture(ed, ("%s -s '%s' < '%s'"):format(exe, tmp, sf))
+  local result = slurp(tmp)
+  os.remove(tmp); os.remove(sf)
+  return result, code
+end
+
 local function do_ex(ed, line)
   local exe = os.getenv("LVI_EX") or "ex"
   local src = ed.buf:text()
@@ -601,12 +614,7 @@ local function do_ex(ed, line)
   pre[#pre + 1] = tostring(clampline(ed, ed.cy))      -- set ex's current line to ours
   pre[#pre + 1] = line                                -- the user's command, addresses and all
   pre[#pre + 1] = "wq!"
-  local tmp, sf = vpath.tmp(), vpath.tmp()      -- carries buffer text: keep it private
-  local wf = io.open(tmp, "wb"); wf:write(src); wf:close()
-  wf = io.open(sf, "wb"); wf:write(table.concat(pre, "\n"), "\n"); wf:close()
-  local _, code = run_capture(ed, ("%s -s '%s' < '%s'"):format(exe, tmp, sf))
-  local result = slurp(tmp)
-  os.remove(tmp); os.remove(sf)
+  local result, code = run_ex(ed, exe, src, table.concat(pre, "\n"))
   if code == 127 then
     return ("cannot run '%s': not found (set $LVI_EX)"):format(exe), "err"
   end
@@ -636,6 +644,50 @@ local function do_ex(ed, line)
     ed.cy, ed.cx = clampline(ed, ed.cy), 1
   end
   return "", "ok"
+end
+
+-- The fallthrough's guard. A quoted line break (Ctrl-V Enter / Ctrl-V Ctrl-J at
+-- the prompt) reaches the script as a raw CR or LF, and what that byte MEANS is
+-- where the installed ex'es disagree dangerously. nvi and the heirloom ex-vi
+-- read \^M, bare ^M and \^J as a line break in a :s replacement. Vim's ex ends
+-- the script command at a bare ^M -- the rest of the line then runs as a second
+-- command against the buffer, errors swallowed -- and turns \^M or \^J into a
+-- NUL. Passing the byte through untouched is the ruling (lvi translates no
+-- dialect); doing so SILENTLY to an ex that reads it as something else is the
+-- hazard.
+--
+-- So ask the ex itself, by behaviour, never by name or version: the first time
+-- a line carries the byte, run `s/x/a\<byte>b/` against a one-line scratch
+-- file and see whether a line break comes back. It did: this ex takes the
+-- spelling, send the line. It didn't: refuse with a message -- a no-op the user
+-- can see, instead of an edit they didn't ask for. One spawn per ex per byte
+-- per process (`breaks`: a fact about the system, not about a view, so it
+-- lives here rather than on ed). A bare LF is not probed: every ex reads it as
+-- "next command", and a multi-line socket command (`a`, text, `.`) relies on it.
+--
+-- The cost is a false refusal where CR is plain data to an ex that failed the
+-- probe (text for Vim's :a, say). :sysex is the way through: it has always
+-- meant "this line, verbatim", so it skips the guard.
+local breaks = {}
+local function reads_break(ed, exe, byte)
+  local key = exe .. byte
+  if breaks[key] == nil then
+    local result, code = run_ex(ed, exe, "x\n", "s/x/a\\" .. byte .. "b/\nwq!")
+    if code == 127 then return true end       -- no ex at all: let do_ex say so
+    breaks[key] = (result == "a\nb\n")
+  end
+  return breaks[key]
+end
+
+local function delegate_ex(ed, line)
+  local exe = os.getenv("LVI_EX") or "ex"
+  for _, q in ipairs({ { "\r", "\r", "^M" }, { "\\\n", "\n", "^J" } }) do
+    if line:find(q[1], 1, true) and not reads_break(ed, exe, q[2]) then
+      return ("'%s' does not read a quoted %s as a line break: use its own spelling, "
+              .. "or :sysex to send the line as is"):format(exe, q[3]), "err"
+    end
+  end
+  return do_ex(ed, line)
 end
 
 -- Custom text objects (`:textobj KEY CMD`). The normal-mode dispatch calls this
@@ -2060,7 +2112,7 @@ function M.dispatch(ed, line)
     -- A non-empty remainder with no recognized command word means the address
     -- itself uses syntax lvi does not parse (a mark like 'a, a /re/ search):
     -- hand the whole line to ex, which understands the full address grammar.
-    if rest ~= "" then return do_ex(ed, line) end
+    if rest ~= "" then return delegate_ex(ed, line) end
     if a then ed.cy = clampline(ed, b); ed.cx = 1 end   -- bare address: goto line
     return "", "ok"
   end
@@ -2082,7 +2134,7 @@ function M.dispatch(ed, line)
 
   -- Anything lvi does not handle itself is delegated to the system ex, so vi's
   -- full line-editing vocabulary works without reimplementing it here.
-  return do_ex(ed, line)
+  return delegate_ex(ed, line)
 end
 
 return M
