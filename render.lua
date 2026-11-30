@@ -25,13 +25,14 @@ local M = {}
 -- carries a style the row is padded to the window width and covered by one
 -- interval, so it reads as a full-width bar; un-themed it draws as plain text.
 -- It is a synthetic row, not the underlying line, so the buffer's own :hl
--- overlay does not apply here.
-local function fold_summary(head, buf, ts, W, sgr)
+-- overlay does not apply here. The head text is still buffer text, though, so
+-- its control bytes get the caret style (`spk`) like any other row's.
+local function fold_summary(head, buf, ts, W, sgr, spk)
   local text = ("+--%3d lines: %s"):format(head.e - head.s + 1, buf:line(head.s) or "")
-  if not sgr or sgr == "" then return disp.slice(text, ts, 0, W, nil) end
+  if not sgr or sgr == "" then return disp.slice(text, ts, 0, W, nil, spk) end
   local w = disp.width(text, ts)
   if w < W then text = text .. string.rep(" ", W - w) end
-  return disp.slice(text, ts, 0, W, { { 0, W, sgr, 0 } })
+  return disp.slice(text, ts, 0, W, { { 0, W, sgr, 0 } }, spk)
 end
 
 -- Bucket every highlight range by line, once per frame: O(total ranges), then
@@ -109,6 +110,7 @@ function M.frame(ed)
   local buf = ed.buf
   local ts = ed.opts.tabstop
   local wrap = ed.opts.wrap
+  local spk = ed.hlstyles.SpecialKey             -- caret-notation style (disp.slice)
   local lb = ed.opts.linebreak
   local folds = ed.folds or {}
   local hasfolds = ed.opts.foldenable and folds[1] ~= nil
@@ -129,7 +131,7 @@ function M.frame(ed)
       local head = hasfolds and fold.closed_head(folds, l) or nil
       if head then
         out[#out + 1] = term.move(sr + 1, 1) .. term.clr_eol
-            .. gutter.cell(ed, l, ts, gns, gw) .. fold_summary(head, buf, ts, W, foldsgr)
+            .. gutter.cell(ed, l, ts, gns, gw) .. fold_summary(head, buf, ts, W, foldsgr, spk)
         if l == ed.cy then crow, ccol = sr + 1, gw + 1 end
         sr, skip = sr + 1, 0
         if hasfolds then l = fold.next_vline(folds, l, nl) else l = l + 1 end
@@ -146,7 +148,7 @@ function M.frame(ed)
           if si >= skip then
             if sr >= textrows then break end
             out[#out + 1] = term.move(sr + 1, 1) .. term.clr_eol
-                .. gutter.cell(ed, (si == 0) and l or nil, ts, gns, gw) .. disp.slice(orig, ts, sc, w, ivs)
+                .. gutter.cell(ed, (si == 0) and l or nil, ts, gns, gw) .. disp.slice(orig, ts, sc, w, ivs, spk)
             if l == ed.cy and si == ccsub then crow, ccol = sr + 1, gw + cccol + 1 end
             sr = sr + 1
           end
@@ -182,10 +184,10 @@ function M.frame(ed)
       else
         out[#out + 1] = gutter.cell(ed, L, ts, gns, gw)
         local head = hasfolds and fold.closed_head(folds, L) or nil
-        if head then out[#out + 1] = fold_summary(head, buf, ts, W, foldsgr)
+        if head then out[#out + 1] = fold_summary(head, buf, ts, W, foldsgr, spk)
         else
           local ln = buf:line(L)
-          out[#out + 1] = disp.slice(ln, ts, left, W, intervals(hidx[L], ln, ts))
+          out[#out + 1] = disp.slice(ln, ts, left, W, intervals(hidx[L], ln, ts), spk)
         end
         if L == ed.cy then crow = i + 1 end
         if hasfolds then L = fold.next_vline(folds, L, nl) else L = L + 1 end
@@ -204,7 +206,7 @@ function M.frame(ed)
     -- The prompt CHARACTER is state, not a constant: a `:motion` key that
     -- prompts borrows this line and shows its own key, so `/` looks like `/`.
     local pline = ed.cmdchar .. ed.cmdline
-    out[#out + 1] = disp.slice(pline, ts, 0, cols, nil)
+    out[#out + 1] = disp.slice(pline, ts, 0, cols, nil, spk)
     crow, ccol = rows, math.min(cols, 1 + disp.width(pline, ts))
   else
     -- Padding by DISPLAY width, truncation char-aware: a multibyte path or
@@ -234,7 +236,7 @@ function M.frame(ed)
     -- legible either way.
     local msgsgr = ed.message and ed.message_hl and ed.hlstyles and ed.hlstyles[ed.message_hl]
     local ivs = (msgsgr and msgsgr ~= "") and { { 0, lw, msgsgr, 0 } } or nil
-    out[#out + 1] = disp.slice(line, ts, 0, cols, ivs)
+    out[#out + 1] = disp.slice(line, ts, 0, cols, ivs, spk)
   end
 
   crow = math.max(1, math.min(crow, rows))

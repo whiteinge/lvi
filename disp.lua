@@ -100,16 +100,22 @@ end
 -- ANSI-coloured capture) would be obeyed as a control sequence and take the rest
 -- of the screen with it; a BEL would ring on every repaint; a ^L page break --
 -- ordinary in older sources -- would clear it. So every render path substitutes
--- Unicode's Control Pictures (U+2400 + b, U+2421 for DEL) at EMISSION time only.
+-- caret notation (^[ for ESC, ^J for a newline, ^? for DEL) at EMISSION time,
+-- two columns wide, the way historic vi, Vim, less and cat -v draw them.
 --
--- Each picture is exactly one column, which is the width charinfo has always
--- reported for a byte below 0x80 -- so no width, wrap, cursor, highlight or
--- scroll arithmetic changes, and the substitution stays a display concern that
--- the rest of the editor never sees. That is the whole design: the buffer holds
--- the real byte, the screen shows a safe stand-in.
+-- Caret notation replaced one-column Unicode Control Pictures (U+2400 + b),
+-- chosen originally so no width arithmetic had to change. They proved hard to
+-- read -- tiny, and missing or ambiguous in many fonts -- exactly where a byte
+-- needs identifying: a quoted ^M or ^J at the ':' prompt, a NUL standing in for
+-- a newline in the command window. The width change was cheap because every
+-- measurement (wrap, cursor, scroll, highlight columns) derives from charinfo
+-- below; nothing else knows a control byte's width. A literal '^' then 'J' would
+-- look the same, so slice draws the caret pair in the `SpecialKey` group's style
+-- (callers pass it; editor.new_ed seeds a default, `:hi SpecialKey NONE` drops
+-- it). The buffer still holds the real byte; the screen shows a safe stand-in.
 --
--- A byte that is not part of a well-formed UTF-8 char gets the same treatment,
--- for the same reason plus one more: it is UNREADABLE raw. A terminal shown a
+-- A byte that is not part of a well-formed UTF-8 char gets a stand-in too, for
+-- the same reason plus one more: it is UNREADABLE raw. A terminal shown a
 -- stray continuation byte draws nothing, a blank, or eats the next byte trying to
 -- complete a sequence -- so damage looked like a space, which is the worst way for
 -- corruption to present (it hid an editor bug that sliced the lead byte off an
@@ -117,13 +123,13 @@ end
 -- bytes separately and `x` deletes them one at a time, so the screen showing two
 -- glyphs for two bytes is the honest report of what it takes to clean up.
 --
--- This is the safety floor, not `:set list`. Exact notation (^I for tab, $ for
--- line ends, M- for meta) belongs to contrib/lvi-invis, which pages the live
--- buffer through `cat -vet`.
+-- This is the safety floor, not `:set list`. Tab and line-end notation (^I, $,
+-- M- for meta) belongs to contrib/lvi-invis, which pages the live buffer through
+-- `cat -vet`.
 local CTRL = {}
-for bb = 0, 31 do CTRL[bb] = "\226\144" .. string.char(0x80 + bb) end -- U+2400 + bb
+for bb = 0, 31 do CTRL[bb] = "^" .. string.char(64 + bb) end -- ^@ .. ^_
 CTRL[9] = nil                                    -- tab is expanded, never substituted
-CTRL[127] = "\226\144\161"                       -- U+2421 SYMBOL FOR DELETE
+CTRL[127] = "^?"
 M.CTRL = CTRL
 local BAD = "\239\191\189"                       -- U+FFFD, one column, for a bad byte
 M.BAD = BAD
@@ -133,7 +139,7 @@ M.BAD = BAD
 local function charinfo(s, i, col, ts)
   local b = s:byte(i)
   if b == 9 then return ts - (col % ts), 1 end
-  if b < 0x80 then return 1, 1 end
+  if b < 0x80 then return CTRL[b] and 2 or 1, 1 end   -- caret notation is two
   local len = seqlen(s, i)
   if not len then return 1, 1 end   -- one bad byte, one column: the U+FFFD stand-in
   return cpwidth(decode(s, i)), len
@@ -311,7 +317,12 @@ end
 -- char-aware walk serves every render path. The caller (render.intervals) sorts
 -- by group priority ascending so this last-wins rule lets a higher-pri overlay
 -- (e.g. search over syntax) show through where they cover the same cell.
-function M.slice(s, ts, startcol, W, ivs)
+--
+-- `special` is the SpecialKey group's SGR (nil: plain), drawn on a control
+-- byte's caret pair. It is appended after any interval's params, so a search or
+-- syntax style still shows (SGR params later in a list override earlier ones
+-- only for the same attribute): ^M inside a search hit is reversed AND special.
+function M.slice(s, ts, startcol, W, ivs, special)
   local endcol = startcol + W
   local out, col, i, n, cur = {}, 0, 1, #s, nil
   local function sgr_at(c)
@@ -320,8 +331,9 @@ function M.slice(s, ts, startcol, W, ivs)
     for _, iv in ipairs(ivs) do if c >= iv[1] and c < iv[2] then hit = iv[3] end end
     return hit
   end
-  local function put(cell, c)
+  local function put(cell, c, spec)
     local want = sgr_at(c)
+    if spec then want = want and (want .. ";" .. spec) or spec end
     if want ~= cur then
       if cur then out[#out + 1] = RESET end
       if want then out[#out + 1] = "\27[" .. want .. "m" end
@@ -333,7 +345,9 @@ function M.slice(s, ts, startcol, W, ivs)
     local b = s:byte(i)
     local dw, len, glyph
     if b == 9 then dw, len = ts - (col % ts), 1
-    elseif b < 0x80 then dw, len, glyph = 1, 1, CTRL[b] or s:sub(i, i)
+    elseif b < 0x80 then
+      glyph = CTRL[b]
+      if glyph then dw, len = 2, 1 else dw, len, glyph = 1, 1, s:sub(i, i) end
     else
       local n2 = seqlen(s, i)
       if not n2 then dw, len, glyph = 1, 1, BAD          -- damaged byte: one stand-in
@@ -344,6 +358,11 @@ function M.slice(s, ts, startcol, W, ivs)
         for c = math.max(col, startcol), math.min(col + dw, endcol) - 1 do put(" ", c) end
       elseif dw == 0 then
         out[#out + 1] = glyph                                   -- combining mark
+      elseif b < 0x80 and dw == 2 then                          -- caret pair: per cell
+        for k = 0, 1 do                                         -- so an edge clips half
+          local c = col + k
+          if c >= startcol and c < endcol then put(glyph:sub(k + 1, k + 1), c, special) end
+        end
       elseif col >= startcol and col + dw <= endcol then
         put(glyph, col)                                         -- fully visible
       else

@@ -96,7 +96,11 @@ function M.new_ed()
     -- :set, the surface an env var can't reach in a running editor.
     opts = { wrap = true, linebreak = false, tabstop = 8, shiftwidth = 8, expandtab = false, autoindent = false,
              foldenable = true, gutter = "", fmtprg = os.getenv("LVI_FMT") or "fmt", operatorfunc = "" },
-    hlstyles = {},            -- :hi group -> SGR params (theme; survives :nohl)
+    -- :hi group -> SGR params (theme; survives :nohl). Un-themed groups draw
+    -- plain; SpecialKey is the one seeded default, because a caret-notated
+    -- control byte (^J) must not read as a typed '^' and 'J' (see disp.lua).
+    -- `:hi SpecialKey NONE` drops it.
+    hlstyles = { SpecialKey = "36" },
     hlpri = {},               -- :hi group -> z-order
 
     -- per-buffer view state (bufs saves/loads these on every switch)
@@ -848,7 +852,7 @@ function M.run(opts)
       local rows, cols, ts = ed.rows, ed.cols, ed.opts.tabstop
       local out = { term.clear, term.show }
       for i = 1, math.min(#lines, rows - 1) do
-        out[#out + 1] = term.move(i, 1) .. disp.expand(lines[i], ts):sub(1, cols)
+        out[#out + 1] = term.move(i, 1) .. disp.slice(lines[i], ts, 0, cols, nil, ed.hlstyles.SpecialKey)
       end
       local extra = (#lines > rows - 1) and (" +" .. (#lines - rows + 1) .. " more") or ""
       out[#out + 1] = term.move(rows, 1) .. "\27[7m-- Press any key" .. extra .. " --\27[0m"

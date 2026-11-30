@@ -181,7 +181,8 @@ function M.cell(ed, l, ts, ns, W)
   end
   -- Through disp.slice like every other painted row: it owns the SGR open/reset
   -- bookkeeping, and a producer's mark may be multibyte.
-  return disp.slice(table.concat(parts), ts, 0, W, (#ivs > 0) and ivs or nil)
+  return disp.slice(table.concat(parts), ts, 0, W, (#ivs > 0) and ivs or nil,
+                    ed.hlstyles.SpecialKey)
 end
 
 return M

@@ -131,27 +131,38 @@ describe("disp", function()
   end)
 
   -- A control byte in the buffer (an ANSI-coloured capture, a ^L page break)
-  -- must never reach the terminal raw; the stand-in is one column, so no width
-  -- or cursor arithmetic shifts around it.
+  -- must never reach the terminal raw; it draws in caret notation, two columns,
+  -- and every width/cursor measurement agrees on that.
   describe("control bytes", function()
-    local ESCPIC, BELPIC, DELPIC = "\226\144\155", "\226\144\135", "\226\144\161"
-    it("slice substitutes a one-column picture, never the raw byte", function()
-      local out = disp.slice("a\27b\7c\127d", 8, 0, 20, nil)
-      expect(out).to.equal("a" .. ESCPIC .. "b" .. BELPIC .. "c" .. DELPIC .. "d")
+    it("slice draws caret notation, never the raw byte", function()
+      local out = disp.slice("a\27b\7c\127d\0e", 8, 0, 20, nil)
+      expect(out).to.equal("a^[b^Gc^?d^@e")
       expect(out:find("\27", 1, true)).to.be(nil)
     end)
     it("expand substitutes them too (the multi-line output pager)", function()
-      expect(disp.expand("a\27b", 8)).to.equal("a" .. ESCPIC .. "b")
+      expect(disp.expand("a\27b", 8)).to.equal("a^[b")
       expect(disp.expand("plain", 8)).to.equal("plain")   -- fast path still returns as-is
     end)
-    it("counts one column each, so the width math is unchanged", function()
-      expect(disp.width("a\27b\7c", 8)).to.equal(5)
-      expect(disp.dispcol("a\27b", 8, 3)).to.equal(2)     -- 'b' is at column 2
+    it("counts two columns each, in every measurement", function()
+      expect(disp.width("a\27b\7c", 8)).to.equal(7)
+      expect(disp.dispcol("a\27b", 8, 3)).to.equal(3)     -- 'b' is at column 3
       expect(disp.byte_at_dispcol("a\27b", 8, 1)).to.equal(2)
+      expect(disp.byte_at_dispcol("a\27b", 8, 2)).to.equal(2) -- both cells are the byte
+      expect(disp.byte_at_dispcol("a\27b", 8, 3)).to.equal(3)
     end)
-    it("clips at a window edge like any other char", function()
-      expect(disp.slice("ab\27cd", 8, 0, 3, nil)).to.equal("ab" .. ESCPIC)
-      expect(disp.slice("ab\27cd", 8, 3, 2, nil)).to.equal("cd")
+    it("wraps the pair whole", function()
+      expect(disp.nsegs("ab\27", 3, 8)).to.equal(2)       -- ^[ won't fit after "ab"
+      expect(disp.segments("ab\27", 3, 8)[2]).to.equal("^[")
+    end)
+    it("clips at a window edge per cell", function()
+      expect(disp.slice("ab\27cd", 8, 0, 3, nil)).to.equal("ab^")
+      expect(disp.slice("ab\27cd", 8, 3, 3, nil)).to.equal("[cd")
+    end)
+    it("styles the pair with the SpecialKey SGR, on top of any interval", function()
+      expect(disp.slice("a\13", 8, 0, 5, nil, "36")).to.equal("a\27[36m^M\27[0m")
+      expect(disp.slice("a\13", 8, 0, 5, { { 0, 3, "7" } }, "36"))
+        .to.equal("\27[7ma\27[0m\27[7;36m^M\27[0m")
+      expect(disp.slice("a\13", 8, 0, 5, nil, nil)).to.equal("a^M")  -- un-themed: plain
     end)
   end)
 

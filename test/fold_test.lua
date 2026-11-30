@@ -430,6 +430,15 @@ describe("render collapses closed folds", function()
     expect(f:find("\27%[7m")).to.exist()            -- SGR opened around the row
     expect(f:find("4 lines", 1, true)).to.exist()
   end)
+
+  it("draws a control byte in the head line in the caret style", function()
+    for _, wrap in ipairs({ false, true }) do
+      local ed = render_ed("a\n\27x\nb\nc", wrap)
+      ed.folds = { { s = 2, e = 3, open = false } }
+      local f = render.frame(ed)
+      expect(f:find("\27[36m^[\27[0mx", 1, true)).to.exist()
+    end
+  end)
 end)
 
 os.exit(lust.errors == 0 and 0 or 1)

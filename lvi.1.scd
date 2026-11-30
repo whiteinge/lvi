@@ -388,13 +388,17 @@ Typed characters are inserted; *Esc* returns to normal mode. Line editing:
 	screen while it waits for the character; lvi shows nothing, because the
 	renderer has no way to draw a glyph that isn't in the buffer.
 
-	Control bytes in a buffer display as one-column stand-ins (*␛*, *␇*), so a
-	file full of escape sequences can't take the terminal over. A byte that is
+	Control bytes display in caret notation, two columns wide (*^[* for
+	_Esc_, *^M* for a carriage return, *^?* for _Del_), so a file full of
+	escape sequences can't take the terminal over. They draw in the
+	*SpecialKey* group, which unlike other groups is styled by default
+	(cyan), so a control byte never reads as a typed *^* and letter; *:hi
+	SpecialKey* restyles it and *:hi SpecialKey NONE* makes it plain. A byte that is
 	not part of a valid UTF-8 character draws as *�*, one stand-in per byte, so
 	damage shows on screen instead of reading as a blank; the bytes are left
 	alone in the buffer, so *x* deletes them one at a time. This keeps the
-	screen safe, and is not *:set list*: for exact notation (*^I*, *$*, *M-*)
-	use *contrib/lvi-invis*.
+	screen safe, and is not *:set list*: for tab and line-end notation (*^I*,
+	*$*, *M-*) use *contrib/lvi-invis*.
 
 *Ctrl-T*, *Ctrl-D*
 	Indent / un-indent the current line by one *shiftwidth*, from anywhere in
