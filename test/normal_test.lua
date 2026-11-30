@@ -1839,6 +1839,12 @@ describe("normal-mode interpreter", function()
       expect(ed.mode).to.equal("normal")
       expect(ed.cmdline).to.equal("")
     end)
+    it("Ctrl-V quotes Enter and Ctrl-J into the line, not submitting it", function()
+      local ed = make("a")
+      feed(ed, ":s/x/\22\r/\\\22\n/")                -- ^V^M, then \ ^V^J
+      expect(ed.mode).to.equal("command")            -- still at the prompt
+      expect(ed.cmdline).to.equal("s/x/\r/\\\n/")
+    end)
     it("Ctrl-C cancels the prompt without running the command", function()
       local ed = make("a\nb\nc")
       feed(ed, ":2d\3")

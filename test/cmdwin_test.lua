@@ -100,6 +100,35 @@ describe("command window", function()
     end
   end)
 
+  it("shows a history entry's newline as a NUL, and runs it as a newline", function()
+    local ed = make("a b")
+    ed.cmdhist = { "w", "s/ /\\\n/", "42" }
+    ex.dispatch(ed, "cmdwin")
+    expect(ed.buf:nlines()).to.equal(4)        -- w, s/ /\^@/, 42, ""
+    expect(ed.buf:line(2)).to.equal("s/ /\\\0/")
+    ed.cy = 2
+    ex.dispatch(ed, "w")                       -- run it: decoded on the way out
+    -- The decoded command reaches history (and the dispatcher) with its newline.
+    expect(ed.cmdhist[#ed.cmdhist]).to.equal("s/ /\\\n/")
+  end)
+
+  it("keeps a trailing quoted CR when it runs a line", function()
+    local ed = make("a b")
+    ed.cmdhist = { "s/ /\\\r" }                  -- no closing delimiter: legal ex
+    ex.dispatch(ed, "cmdwin")
+    ed.cy = 1
+    ed.buf:set(1, "  " .. ed.buf:line(1) .. " \t")   -- blanks around it still trim
+    ex.dispatch(ed, "w")
+    expect(ed.cmdhist[#ed.cmdhist]).to.equal("s/ /\\\r")
+  end)
+
+  it("seeds the window with a newline as a NUL too", function()
+    local ed = make("orig")
+    ex.dispatch(ed, "cmdwin s/x/\\\ny/")
+    expect(ed.buf.cmdwin_origin).to.exist()
+    expect(ed.buf:line(ed.buf:nlines())).to.equal("s/x/\\\0y/")
+  end)
+
   it("runs the line the cursor sits on, not necessarily the last", function()
     local ed = make("aaa")
     ed.cmdhist = { "s/aaa/first/", "s/aaa/second/" }
@@ -189,6 +218,25 @@ describe("':' prompt history and Ctrl-F", function()
     expect(ed.buf.name).to.equal("[Command Line]")
     expect(ed.buf:line(ed.buf:nlines())).to.equal("s/a/b/")  -- half-typed line carried in
     expect(ed.buf:line(1)).to.equal("prev")                  -- history above it
+  end)
+
+  it("Ctrl-F carries a quoted newline in as a NUL", function()
+    local ed = make("body")
+    interp(ed)
+    feed(ed, ":s/a/\\\22\n/")                               -- \ ^V^J
+    feed(ed, CTRL_F)
+    expect(ed.buf.name).to.equal("[Command Line]")
+    expect(ed.buf:line(ed.buf:nlines())).to.equal("s/a/\\\0/")
+  end)
+
+  it("Ctrl-F keeps a quoted line break at the END of the line", function()
+    for _, brk in ipairs({ "\n", "\r" }) do
+      local ed = make("body")
+      interp(ed)
+      feed(ed, ":s/a/\\\22" .. brk)                           -- \ ^V^J, \ ^V^M
+      feed(ed, CTRL_F)
+      expect(ed.buf:line(ed.buf:nlines())).to.equal("s/a/\\" .. (brk == "\n" and "\0" or brk))
+    end
   end)
 end)
 

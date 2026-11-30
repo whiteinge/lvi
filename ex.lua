@@ -877,9 +877,22 @@ end
 -- only bare :w on it is intercepted (to run) and :bd cancels. Reordering or
 -- editing lines you never run has no effect: history is a scratch view, only
 -- appended to when a command actually runs, never rewritten from the buffer.
+--
+-- A history entry can hold a newline (Ctrl-V Ctrl-J at the prompt, for an ex
+-- whose :s spells a line break as backslash-newline), but a buffer line never
+-- can. So the window shows each newline as a NUL -- Vim's own convention for a
+-- newline inside a line -- which draws as ^@, and running a line turns every
+-- NUL back into a newline. Hiding such entries instead would make the window a
+-- partial view of the history it claims to show. The cost: a command holding a
+-- genuine NUL runs with a newline in its place, and no ex command wants a NUL.
+local function to_window(cmd) return (cmd:gsub("\n", "\0")) end
+local function from_window(line) return (line:gsub("%z", "\n")) end
+
 local function cmdwin_populate(win, hist)
+  local lines = {}
+  for i, h in ipairs(hist) do lines[i] = to_window(h) end
   win:delete(1, win:nlines())              -- -> a single empty line: the trailing blank
-  if #hist > 0 then win:insert(1, hist) end -- history above it, blank stays last
+  if #lines > 0 then win:insert(1, lines) end -- history above it, blank stays last
 end
 
 -- Run the line under the cursor against the buffer :cmdwin was opened from,
@@ -888,7 +901,9 @@ end
 local function cmdwin_exec(ed)
   local win = ed.buf
   local origin = win.cmdwin_origin
-  local cmd = win:line(ed.cy):gsub("^%s+", ""):gsub("%s+$", "")
+  -- Trim blanks only: %s would also eat a trailing quoted ^M, which is part of
+  -- the command (and a trailing NUL, the same line break spelled ^J, survives).
+  local cmd = from_window((win:line(ed.cy):gsub("^[ \t]+", ""):gsub("[ \t]+$", "")))
   local oi = origin and bufs.index_of(ed, origin)
   if oi then bufs.switch(ed, oi) end        -- back to where the window was opened
   local ci = bufs.index_of(ed, win)
@@ -1345,7 +1360,12 @@ def("ls buffers files args ar", function(ed) return bufs.list(ed), "ok" end)
 -- :cmdwin [seed] -- open the command window (see the helpers above). An optional
 -- seed becomes the trailing/current line, so Ctrl-F at the ':' prompt can carry
 -- a half-typed command in. Reuses a resident window rather than stacking them.
-def("cmdwin", function(ed, c)
+--
+-- M.cmdwin is the same thing for a caller that already HAS the seed as a
+-- string: Ctrl-F at the prompt. Going through dispatch there would trim the
+-- seed's trailing whitespace as an argument, and Lua's %s takes a quoted ^M or
+-- ^J with it -- the line break the user just typed.
+function M.cmdwin(ed, seed)
   if ed.buf.cmdwin_origin then return "", "ok" end       -- already in the window
   local origin = ed.buf
   local win
@@ -1356,11 +1376,12 @@ def("cmdwin", function(ed, c)
   else win = bufs.scratch(ed, "[Command Line]") end
   win.cmdwin_origin = origin
   cmdwin_populate(win, ed.cmdhist)
-  if c.args ~= "" then win:set(win:nlines(), c.args) end  -- seed the trailing line
+  if seed ~= "" then win:set(win:nlines(), to_window(seed)) end  -- seed the trailing line
   ed.cy = win:nlines(); ed.cx = 1; ed.top = 1; ed.leftcol = 0
   ed.message = "command window -- :w runs the current line, :bd cancels"
   return "", "ok"
-end)
+end
+def("cmdwin", function(ed, c) return M.cmdwin(ed, c.args) end)
 
 def("bd bdelete", function(ed, c)
   local ok, err = bufs.close(ed, c.bang, tonumber(c.args))

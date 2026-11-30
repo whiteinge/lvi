@@ -464,7 +464,8 @@ local function insert_mode(ed, ai)
     elseif k == 21 then kill_to_bol(ed)                -- Ctrl-U: erase to line start
     -- Ctrl-V / Ctrl-Q quote the next character. POSIX exempts the newline: a
     -- quoted CR still breaks the line (which is also lvi's buffer invariant --
-    -- a line never contains one), and the Ctrl-V is dropped.
+    -- a line never contains one), and the Ctrl-V is dropped. The ':' prompt
+    -- has no such exemption (see collect_line).
     elseif k == 22 or k == 17 then
       local k2 = getkey(ed)
       if k2 == 13 or k2 == 10 then split_line(ed) else insert_literal(ed, k2) end
@@ -1450,7 +1451,7 @@ end
 -- ':' line, and for any other prompt its own list (read_line), since a search
 -- pattern is not an ex command and mixing the two would clutter both. `cmdwin`
 -- enables the command-window handoff (Ctrl-F), which only the ':' line wants.
--- The second return is the ex command to run on the way out (the handoff).
+-- The second return is the handoff: the half-typed line, to seed the window.
 --
 -- Keys arrive through getkey, so the funnel logs them: a pattern typed here is
 -- part of ed.last_change, which is what makes `.` replay `d/foo` -- it retypes
@@ -1499,7 +1500,7 @@ local function collect_line(ed, hist, cmdwin)
     elseif cmdwin and k == 6 then                               -- Ctrl-F: the command window
       -- Carry any half-typed line in as the seed, then hand off. The window
       -- gives full-editor editing for anything too fiddly for a one-line prompt.
-      return done(k, nil, (ed.cmdline == "" and "cmdwin" or ("cmdwin " .. ed.cmdline)))
+      return done(k, nil, ed.cmdline)
     elseif k == 16 then                                         -- Ctrl-P: older history
       if hidx > 1 then
         if hidx == #hist + 1 then stash = ed.cmdline end
@@ -1513,9 +1514,14 @@ local function collect_line(ed, hist, cmdwin)
     -- Ctrl-V / Ctrl-Q quote the next character here too. POSIX exempts only
     -- Ctrl-D and Ctrl-T from line-oriented commands, and a literal control byte
     -- is exactly what a delegated :s needs to carry one into its replacement.
+    -- That includes Enter and Ctrl-J, unlike insert mode: a command line is not
+    -- a buffer line, and the system ex is the user's choice, so they type its
+    -- own spelling of a line break: \ then ^M (or ^J, POSIX's backslash-
+    -- newline) for nvi and the heirloom ex-vi. Vim's ex ends a script command
+    -- at a raw CR or LF (do_ex feeds it a script), so it can't take one; its
+    -- own \r is the way there. lvi never translates either spelling.
     elseif k == 22 or k == 17 then
-      local k2 = getkey(ed)
-      if k2 ~= 13 and k2 ~= 10 then ed.cmdline = ed.cmdline .. read_char_from(ed, k2) end
+      ed.cmdline = ed.cmdline .. read_char_from(ed, getkey(ed))
     -- Printable ASCII, tab, and UTF-8 bytes (>= 128) -- the same set insert
     -- mode accepts, so :e on a non-ASCII filename or a UTF-8 :s pattern is
     -- typeable at the prompt, not only over the socket.
@@ -1541,7 +1547,7 @@ local function read_line(ed, ch, seed, is_ex)
   local text, handoff = collect_line(ed, hist, is_ex)
   ed.mode = "normal"; ed.cmdline = ""; ed.cmdchar = ":"
   if text then ex.record_history(ed, text, hist) end
-  if handoff then ex.dispatch(ed, handoff) end
+  if handoff then ex.cmdwin(ed, handoff) end          -- Ctrl-F: handoff is the seed
   return text
 end
 

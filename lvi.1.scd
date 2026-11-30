@@ -384,7 +384,15 @@ Typed characters are inserted; *Esc* returns to normal mode. Line editing:
 	here: a tab under *expandtab*, an *Esc*, any byte you need. A quoted
 	_Enter_ still breaks the line, since POSIX exempts it and an lvi line never
 	holds a newline. It works at the *:* prompt too, which is how a control
-	character reaches a delegated *:s* replacement. POSIX asks for a *^* on
+	character reaches a delegated *:s* replacement, and there nothing is
+	exempt: a quoted _Enter_ or *Ctrl-J* goes into the command line as a
+	carriage return (shown *^M*) or a newline (*^J*). lvi passes it to the
+	system *ex* untouched, so you spell a line break the way your *ex* reads
+	one. The traditional ex (nvi, the heirloom ex-vi) takes the classic
+	*:%s/x/\\*^V^M*/g*, as well as POSIX's backslash and newline
+	(*:%s/x/\\*^V^J*/g*). Vim's *ex* ends a command at either raw byte, so
+	there use its *\\r* (*:%s/x/\\r/g*).
+	POSIX asks for a *^* on
 	screen while it waits for the character; lvi shows nothing, because the
 	renderer has no way to draw a glyph that isn't in the buffer.
 
@@ -586,6 +594,11 @@ spaces and tabs included.
 	the cursor with a bare *:w*; *:bd* cancels without running anything. Only that
 	bare *:w* is special (the buffer is otherwise ordinary), so *:w* _file_ still
 	writes the list to disk. Also reachable with *Ctrl-F* at the *:* prompt.
+	A buffer line cannot hold a newline, so a command holding one (see
+	*Ctrl-V*) shows it in the window as a NUL (*^@*), and running the line turns
+	each NUL back into a newline. *Ctrl-V* *Ctrl-@* types one. So a command
+	cannot carry a real NUL through the window; it runs with a newline in its
+	place. Type that one at the *:* prompt.
 
 *d* [_buffer_], *p*
 	Delete or print the addressed lines. *d* saves the deleted lines to a
