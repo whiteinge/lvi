@@ -1156,6 +1156,19 @@ half-typed markup that is the normal case. It's ~80 lines of `awk`; a
 tree-sitter-backed `if` (function) or `ia` (argument) object would slot in the
 same way (see the filter contract above), trading startup cost for _real_ grammar.
 
+### `lvi-textobj-marks` — the text between two marks, as an object
+
+        textobj m lvi-textobj-marks a b
+
+Set `ma` and `mb` at the two ends, in either order, and the range works with every
+operator: `>am` shifts its lines, `gqam` reflows them, `cim` changes exactly from
+mark to mark. This is what Vim's `gv` is mostly used for. The range doesn't start
+at the cursor, so you can wander off, come back with `<am`, and `.` repeats from
+anywhere.
+
+The marks come from `$LVI_MARKS`, and which two to use is the rc line's choice, so
+a second pair is a second line on another key.
+
 ### `lvi-incr` — increment / renumber, since there's no Ctrl-A
 
 lvi has no `Ctrl-A`/`Ctrl-X`, and doesn't need them: the `!` operator already

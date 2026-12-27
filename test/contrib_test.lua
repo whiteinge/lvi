@@ -199,6 +199,17 @@ describe("contrib", function()
       os.execute("rm -rf '" .. d .. "'")
     end)
 
+    it("lvi-textobj-marks spans two marks in either order, or prints nothing", function()
+      local cmd = "contrib/lvi-textobj-marks a b /dev/null "
+      local fwd = { LVI_MARKS = "a 2 3\nb 10 1\nc 5 5" }
+      expect(run(fwd, cmd .. "a 1 1")).to.equal("line 2 10\n")
+      expect(run(fwd, cmd .. "i 1 1")).to.equal("char 2 3 10 1\n")
+      local rev = { LVI_MARKS = "a 4 7\nb 4 2" }    -- same line: the column orders them
+      expect(run(rev, cmd .. "i 1 1")).to.equal("char 4 2 4 7\n")
+      expect(run({ LVI_MARKS = "a 2 3" }, cmd .. "a 1 1")).to.equal("")
+      expect(run({ LVI_MARKS = "" }, cmd .. "a 1 1")).to.equal("")
+    end)
+
     it("lvi-detect-indent sniffs a 2-space file from stdin", function()
       local out = run({},
         "printf 'a:\\n  b\\n  c:\\n    d\\n  e\\nf:\\n  g\\n' | contrib/lvi-detect-indent -")

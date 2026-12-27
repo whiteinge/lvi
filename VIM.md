@@ -127,7 +127,7 @@ same few spellings recur, and most have no vim equivalent:
 | `Ctrl-V` block edit | `:[range]normal keys`, or a `!` filter over the range | core |
 | `!{motion}`, `!!`, `:%!cmd` | identical — `!ip sort` filters the paragraph, `!G column -t` to end of file. `gq` is `!` with a fixed command | core |
 | multiple cursors | `:%normal @a` — record once, stamp across a range | core |
-| `gv` (reselect) | marks: `ma`, then `d'a` or `:'a,'b …` | core |
+| `gv` (reselect) | `ma` and `mb` once, then `>am`, `<am`, `gqam` from anywhere; without the tool, `d'a` or `:'a,'b …` | `lvi-textobj-marks`, core |
 | `Ctrl-A` / `Ctrl-X` | `map <C-a> :.!lvi-incr<CR>` | `lvi-incr` |
 | `g Ctrl-A` (renumber) | `!ip lvi-incr -b 1` — the paragraph, through the filter | `lvi-incr` |
 | `:set textwidth` + `gq` | `set fmtprg=…` and `gq` (default `fmt`) | core |

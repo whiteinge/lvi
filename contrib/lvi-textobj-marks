@@ -1,0 +1,45 @@
+#!/bin/sh
+# lvi-textobj-marks A B TMPFILE i|a LINE COL   -- the text between two marks (im / am)
+#
+# A `:textobj` filter: the object is whatever lies between marks A and B, so a
+# range you marked once can be handed to any operator, from anywhere in the file.
+# It covers what Vim's `gv` is used for: shift a selection, look around, then act
+# on the same lines again.
+#
+# Turn it on in your lvirc, naming the two marks:
+#     textobj m lvi-textobj-marks a b
+# then set them with `ma` and `mb`, in either order, and:
+#     >am  <am  dam  gqam  !am     whole lines, from one mark's line to the other's
+#     cim  gUim  yim               exactly mark to mark, both characters included
+# Another pair on another key is another line (`textobj e lvi-textobj-marks x y`).
+#
+# `.` repeats wherever the cursor is, because the range does not start from it.
+# (`>'a` does start from it, so its `.` depends on which end you began at.)
+# Careful after a delete: `dam` leaves both marks on the line that followed the
+# text, so a second `dam`, or a `.`, deletes that line too.
+#
+# Contract (the `:textobj` filter protocol):
+#   argv:  the two mark names from the rc line, then what lvi appends: TMPFILE
+#          i|a LINE COL. Only i|a is used; neither text nor cursor matters here.
+#   env:   LVI_MARKS, set by lvi: one "MARK LINE COL" per line
+#   stdout: "line L1 L2"        for `a`: whole lines
+#           "char L1 C1 L2 C2"  for `i`: charwise, inclusive, 1-based bytes
+#           (nothing)           either mark is unset -- lvi makes it a no-op
+#
+# Uppercase marks work only while they are buffer-local: with lvi-gmark wired up,
+# it owns them and lvi has none to pass.
+#
+# Spawn: none
+
+# -h/--help: print this script's header comment (its full reference), then exit.
+case ${1:-} in -h|--help) exec awk 'NR==1&&/^#!/{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;; esac
+
+[ $# -eq 6 ] || { echo "usage: textobj KEY lvi-textobj-marks A B" >&2; exit 2; }
+
+printf '%s\n' "${LVI_MARKS:-}" | sort -k2,2n -k3,3n | awk -v a="$1" -v b="$2" -v mode="$4" '
+$1 == a || $1 == b { l[++n] = $2; c[n] = $3 }
+END {
+  if (n != 2) exit
+  if (mode == "a") print "line", l[1], l[2]
+  else print "char", l[1], c[1], l[2], c[2]
+}'

@@ -1176,7 +1176,8 @@ the same lines three times; so do *>ip* and *>4j*. With the mark at the top and
 the cursor at the bottom, *>'a* shifts the range once, but the cursor lands on the
 mark's own line and *.* shifts only that line. From there *mb'a>'b* marks the
 bottom, jumps to the top and shifts downward, and *.* repeats it. (Vim's marks
-behave the same way.)
+behave the same way.) *contrib/lvi-textobj-marks* makes the text between two marks
+an object, *>am*, which repeats from anywhere.
 
 Relative and absolute addresses cover nearby ranges with no mark at all: *:.,+5d*
 is this line and five more, *:.,$d* runs to the end of the file, *:1,.d* deletes
@@ -1613,6 +1614,15 @@ below, with the happy-path rc lines that turn it on:
 
 	```
 	textobj t lvi-textobj-tag
+	```
+
+*lvi-textobj-marks* -- the text between two marks
+	Mark a range once with *ma* and *mb*, then use it with any operator from
+	anywhere in the file: *>am*, *<am*, *dam* take the whole lines, *cim* and
+	*gUim* exactly mark to mark. *.* repeats it wherever the cursor is:
+
+	```
+	textobj m lvi-textobj-marks a b
 	```
 
 *lvi-incr* -- increment / renumber

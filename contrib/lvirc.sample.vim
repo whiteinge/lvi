@@ -622,6 +622,9 @@ map \m :!lvi-gmark list<CR>
 " operator itself, so cit/dat/yit behave like builtins (c even enters insert).
 " lvi-textobj-tag adds Vim's tag object for HTML/XML, with no HTML in the core.
 textobj t lvi-textobj-tag       " dit/cit/dat/yat on the enclosing tag
+" lvi-textobj-marks makes the text between two marks an object: ma, mb, then >am
+" and <am from anywhere (whole lines), or cim/gUim (exactly mark to mark).
+textobj m lvi-textobj-marks a b
 
 " }}}
 " ---- increment / decrement (no Ctrl-A in the core; the ! filter is enough) {{{
