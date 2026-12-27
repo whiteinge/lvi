@@ -397,17 +397,13 @@ local function do_histyle(ed, args)
   return "", "ok"
 end
 
--- Run cmd and capture stdout; returns stdout, exit_code, stderr. On a tty,
--- ed._silent hands the child the real terminal so fzy/fzf can draw while we still
--- capture its selection, and then stderr is its UI and is not returned.
---
--- `o` is ed.exec's options (see jobs.lua).
-local function run_capture(ed, cmd, o)
-  o = o or {}
-  local interactive = ed._silent and ed.with_tty and true
-  o.tty, o.capture = interactive, interactive
-  local code, out, err = ed.exec(cmd, o)
-  return out, code, err
+-- Run cmd for its stdout, for the two commands a picker can feed (:r ! and a
+-- filter): under :silent on a tty it gets the real terminal, so fzy/fzf can draw
+-- while we still capture the selection, and then stderr is its UI and is not
+-- returned. Nothing else takes the terminal just because it is silent.
+local function run_picker(ed, cmd, input)
+  local tty = ed._silent and ed.with_tty and true
+  return ed.exec(cmd, { input = input, tty = tty, capture = tty })
 end
 
 -- First non-blank line of stderr, else "exit N" -- a concise failure reason.
@@ -441,7 +437,7 @@ local function expand_file(ed, s)
   local lit = s:match("^%-%- (.*)$")
   if lit then return lit ~= "" and lit or nil end
   if not s:find("[~{%[%*%?%$\"'`\\]") then return s end
-  local out, code, err = run_capture(ed, "printf '%s\\n' " .. s)
+  local code, out, err = ed.exec("printf '%s\\n' " .. s)
   if code ~= 0 then return nil, "expansion failed: " .. fail_reason(err, code) end
   out = out:gsub("\n$", "")
   if out == "" then return nil, "expansion gave no file name: " .. s end
@@ -465,7 +461,7 @@ local function expand_files(ed, s)
     for w in s:gmatch("%S+") do files[#files + 1] = w end
     return files
   end
-  local out, code, err = run_capture(ed, "printf '%s\\n' " .. s)
+  local code, out, err = ed.exec("printf '%s\\n' " .. s)
   if code ~= 0 then return nil, "expansion failed: " .. fail_reason(err, code) end
   for line in out:gmatch("[^\n]+") do files[#files + 1] = line end
   if #files == 0 then return nil, "expansion gave no file name: " .. s end
@@ -516,7 +512,7 @@ local function do_shell(ed, cmd, input)
     if code ~= 0 then return ("shell failed: exit %d"):format(code), "err" end
     return "", "ok"
   end
-  local out, code, err = run_capture(ed, cmd, { free = true, input = input })   -- socket/headless: capture
+  local code, out, err = ed.exec(cmd, { free = true, input = input })   -- socket/headless: capture
   if code ~= 0 then return ("!" .. cmd .. ": " .. fail_reason(err, code)), "err" end
   return out, "ok"
 end
@@ -527,7 +523,7 @@ local function do_filter(ed, a, b, cmd)
   if cmd == "" then return "no command", "err" end
   local from, to = line_range(ed, a, b)
   local text = table.concat(ed.buf:get(from, to), "\n") .. "\n"
-  local out, code, err = run_capture(ed, cmd, { input = text })
+  local code, out, err = run_picker(ed, cmd, text)
   if code ~= 0 then return "filter failed: " .. fail_reason(err, code) .. " (unchanged)", "err" end
   local lines = {}
   if out ~= "" then
@@ -572,7 +568,7 @@ local function run_ex(ed, exe, text, script)
   local tmp, sf = vpath.tmp(), vpath.tmp()      -- carries buffer text: keep it private
   local wf = io.open(tmp, "wb"); wf:write(text); wf:close()
   wf = io.open(sf, "wb"); wf:write(script, "\n"); wf:close()
-  local _, code = run_capture(ed, ("%s -s '%s' < '%s'"):format(exe, tmp, sf))
+  local code = ed.exec(("%s -s '%s' < '%s'"):format(exe, tmp, sf))
   local result = vpath.slurp(tmp)
   os.remove(tmp); os.remove(sf)
   return result, code
@@ -1267,7 +1263,7 @@ def("r read", function(ed, c)
   local text
   if c.args:sub(1, 1) == "!" then
     local code, err
-    text, code, err = run_capture(ed, c.args:sub(2))
+    code, text, err = run_picker(ed, c.args:sub(2))
     if code ~= 0 then return "read failed: " .. fail_reason(err, code), "err" end
   else
     local p, xerr = expand_file(ed, c.args)
@@ -1359,7 +1355,7 @@ end
 -- as it does for :bg.
 def("run", function(ed, c)
   if c.args == "" then return "no command", "err" end
-  local out, code, err = run_capture(ed, c.args, { free = true, env = range_env(ed, c) })
+  local code, out, err = ed.exec(c.args, { free = true, env = range_env(ed, c) })
   if code ~= 0 then return "run: " .. fail_reason(err, code), "err" end
   return (out:gsub("\n$", "")), "ok"
 end, "live")
