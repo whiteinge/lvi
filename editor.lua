@@ -390,8 +390,10 @@ end
 -- buffer.splice, so one subscriber sees them all: lines at or past the end of
 -- the replaced region slide by the insert/delete delta; lines inside it clamp
 -- to its start (vi deletes such marks; clamping keeps `'a` usable after the
--- region is rewritten). The in-place single-line set() of ordinary typing is
--- delta 0 and moves nothing. Undo/redo replay inverse splices through the same
+-- region is rewritten). A one-for-one splice (delta 0: typing's set(), a shift, a
+-- case change, a same-length filter) moves nothing, since each line index still
+-- names the same line. Clamping there made `>'b` drag its own mark to the top of
+-- the range, so `.` shifted one line, and collapsed any fold inside it. Undo/redo replay inverse splices through the same
 -- funnel, so positions un-adjust symmetrically. Wired to each buffer by bufs
 -- as it becomes current; the buf guard drops events from a stale hook on a
 -- non-current buffer (nothing edits one today).
@@ -413,7 +415,7 @@ function M.make_splice_hook(ed)
     local nl = buf:nlines()
     local function adj(pos)
       if pos[1] >= start + ndel then pos[1] = pos[1] + delta
-      elseif pos[1] >= start then pos[1] = start end
+      elseif pos[1] >= start and delta ~= 0 then pos[1] = start end
       if pos[1] > nl then pos[1] = nl end
       if pos[1] < 1 then pos[1] = 1 end
     end

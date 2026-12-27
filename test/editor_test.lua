@@ -285,6 +285,18 @@ describe("mark/jumplist adjustment across edits (make_splice_hook)", function()
     expect(ed.marks.a).to.equal({ 5, 2 })
   end)
 
+  it("a one-for-one multi-line splice moves no mark and keeps folds", function()
+    local ed = ed_marked("1\n2\n3\n4\n5\n6")
+    ed.folds = { { s = 3, e = 5 } }
+    ed.buf:undo_checkpoint()
+    ed.buf:splice(2, 4, { "a", "b", "c", "d" })
+    expect(ed.marks.a).to.equal({ 5, 2 })
+    expect(ed.jumps.list[1]).to.equal({ 4, 1 })
+    expect(ed.folds).to.equal({ { s = 3, e = 5 } })
+    ed.buf:undo()
+    expect(ed.marks.a).to.equal({ 5, 2 })
+  end)
+
   it("undo replays the inverse splice and un-adjusts", function()
     local ed = ed_marked("1\n2\n3\n4\n5\n6")
     ed.buf:undo_checkpoint()
