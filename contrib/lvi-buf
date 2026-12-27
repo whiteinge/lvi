@@ -15,19 +15,10 @@
 # selection is read straight back off it, which keeps any $LVI_PICKER usable
 # (no fzf-only --with-nth/--delimiter).
 #
-# GETTING THE LIST. A picker needs the terminal, so the map runs under
-# `:silent !`, which freezes lvi's event loop while we hold the tty -- an `ls`
-# read back over the socket would deadlock. So we read the listing out of
-# $LVI_BUFS, which lvi exports to every child it spawns; nothing can renumber
-# the buffers while lvi is frozen on us, so the index we picked is still the
-# index we send. Run from another terminal (-w WID), lvi is live and $LVI_BUFS is
-# unset, so we ask for `ls` over the socket instead.
-#
-# The switch uses --detach (fire-and-forget -- a synchronous reply would deadlock
-# while lvi is frozen on us).
+# The switch uses --detach, so it lands without holding up our exit.
 #
 # Config: LVI (client, default `lvi`), LVI_PICKER (fzf/fzy/sk, default fzf; may carry flags).
-# Needs a picker on PATH. Run from inside lvi ($LVI_WID/$LVI_BUFS exported); from
+# Needs a picker on PATH. Run from inside lvi ($LVI_WID exported); from
 # elsewhere pass -w.
 #
 # Spawn: tty
@@ -43,14 +34,7 @@ want_wid=; [ "${1:-}" = "-w" ] && { want_wid=${2:-}; [ -n "$want_wid" ] || die "
 target=${want_wid:-${LVI_WID:-auto}}
 send() { "$LVI" -w "$target" --detach -- "$@"; }
 
-# $LVI_BUFS is the snapshot lvi handed us; -w from another terminal has no such
-# env, so ask the live view. An explicit -w always asks, so it can't report the
-# spawning view's buffers while aiming at a different one.
-if [ -n "${LVI_BUFS:-}" ] && [ -z "$want_wid" ]; then
-  rows=$LVI_BUFS
-else
-  rows=$("$LVI" -w "$target" -- ls) || die "could not read the buffer list over the socket"
-fi
+rows=$("$LVI" -w "$target" -- ls) || die "could not read the buffer list over the socket"
 
 count=$(printf '%s\n' "$rows" | grep -c .)
 [ "$count" -gt 1 ] || { send "msg lvi-buf: only one buffer"; exit 0; }

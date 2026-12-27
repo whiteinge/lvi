@@ -21,6 +21,7 @@ local bufs   = require("bufs")
 local fold   = require("fold")
 local view   = require("view")
 local config = require("config")
+local jobs   = require("jobs")
 
 local M = {}
 
@@ -32,7 +33,9 @@ local M = {}
 -- at all.
 --
 -- Not listed (injected by run(), and only there):
---   * wid, sock_path, buffer_scratch     -- the view's socket identity
+--   * wid, sock_path                     -- the view's socket identity
+--   * loop_live                          -- the poll loop is running, so a command may park
+--   * source, sleep, wait_key, claim, tty_job, ... -- who waits for what; jobs.attach
 --   * interp                             -- the normal-mode coroutine
 --   * export_context, spawn_bg, fire_event, stamp, file_changed, splice_hook
 --   * reg_read, reg_write                -- command-backed register I/O (no tty)
@@ -59,7 +62,7 @@ function M.new_ed()
 
     -- the input funnel (see normal.lua's header)
     inject = {},              -- pending raw key bytes; the single input queue
-    inject_deferred = nil,    -- socket keys held until a command boundary
+    typeahead = "",           -- terminal bytes kept while the keyboard waits (jobs.lua)
     at_boundary = true,       -- interpreter parked BETWEEN commands (safe to feed)
     pending = {},             -- map-RHS bytes, consumed unmapped (non-recursive)
     key_budget = nil,         -- per-pump replay cap (set by pump; recursive-macro brake)
@@ -119,61 +122,11 @@ function M.new_ed()
 
     -- the buffer list (bufs.init populates)
     buffers = nil, bufidx = nil, altbuf = nil,
-
-    -- blocking spawns (see M.blocking)
-    busy_n = 0,               -- how many so far; numbers the LVI_BUSY token
   }
-  -- Run fn as a spawn this view waits on (see M.blocking). Bound here rather
-  -- than in run() so the ex-layer spawn sites call it unconditionally; without
-  -- a sock_path (a test ed) it is a plain call.
-  ed.blocking = function(fn) return M.blocking(ed, fn) end
+  -- Run a command and wait for it. run() replaces this (jobs.attach) with the one
+  -- that lets the poll loop go on serving; a bare ed, as in the tests, keeps it.
+  ed.exec = function(cmd, o) return jobs.exec_here(ed, cmd, o) end
   return ed
-end
-
--- ---- blocking spawns and the busy marker ------------------------------------
--- Every child the view WAITS on (`:!`, `:sh`, a filter, a register backend,
--- completion, a textobj/motion backend) runs inside blocking(). While it runs
--- the view cannot answer its socket, so a child that calls back with `lvi -w`
--- and waits for the reply deadlocks the editor for good -- a mis-bound map, or
--- a `:bg` tool seeded under `:silent !`. The editor is the one party that knows
--- precisely when it is blocked, so it says so where the client can see: a token
--- in the child's environment ($LVI_BUSY) and the same token in the `.busy`
--- sidecar beside the socket (path.busy), removed when the child returns. The
--- client (client.lua) reads "my token is still in the file" as the deadlock
--- and refuses. A detached worker the child left behind carries the token too,
--- but by the time it calls back the file has moved on, so it is let through.
--- The token is per view and per spawn (wid.n), so a nested editor or a stale
--- environment can never match by accident.
---
--- A refused client's stderr is gone under `:silent !`, so it leaves its reason
--- in the file after the token line; blocking() reads it back and shows it on
--- the status line. No socket is involved on either side, on purpose: a frozen
--- view's listen backlog may be full, and a connect to it would block.
---
--- An env marker alone (the first cut: LVI_BG=1 on detached spawns, and a
--- timed-out handshake meant deadlock) could not tell a worker from a hang,
--- needed every blocking site to remember NOT to set it, and ran after the
--- connect the full backlog blocks. The file is owned by the party that knows.
-function M.blocking(ed, fn)
-  if not ed.sock_path then return fn() end           -- a test ed: no view identity
-  ed.busy_n = ed.busy_n + 1
-  local tok = (ed.wid or "ed") .. "." .. ed.busy_n
-  local busy = path.busy(ed.sock_path)
-  local f = io.open(busy, "w")
-  if f then f:write(tok, "\n"); f:close() end
-  sys.setenv("LVI_BUSY", tok)
-  local res = { pcall(fn) }
-  sys.setenv("LVI_BUSY", "")
-  f = io.open(busy, "r")
-  if f then
-    f:read("*l")                                     -- the token
-    local note = f:read("*l")                        -- a refused child's reason, if any
-    f:close()
-    if note and note ~= "" then ed.message = note; ed.message_hl = "Error" end
-  end
-  os.remove(busy)
-  if not res[1] then error(res[2], 0) end
-  return unpack(res, 2)
 end
 
 -- Resume the interpreter coroutine so it consumes whatever is queued in
@@ -189,6 +142,11 @@ end
 -- budget resets on every pump, i.e. per keyboard/socket event).
 local KEY_BUDGET = 100000
 local function pump(ed)
+  if ed.kb_blocked and ed.kb_blocked() then return end   -- a child has the keyboard's turn
+  M.pump_now(ed)
+end
+
+function M.pump_now(ed)
   ed.key_budget = KEY_BUDGET
   local ok, err = coroutine.resume(ed.interp)
   if not ok then error("interpreter: " .. tostring(err)) end
@@ -230,17 +188,24 @@ end
 -- or a hook's own edits (which come back over the socket) would retrigger it and
 -- loop. Only keyboard input schedules a fire, via note_keyboard_change.
 --
--- Boundary discipline: the interpreter is only safe to feed when it is parked
--- BETWEEN commands (ed.at_boundary, set by normal.lua; nil in headless tests ==
--- safe). Parked mid-command -- the user has typed `d` and a hook fires -- keys
--- pumped now would be consumed as that d's motion; parked in insert they would
--- land as text. So mid-command we (a) skip the undo checkpoint (closing the
--- open group would split the user's insert into two undo units) and (b) defer
--- injected keys to ed.inject_deferred, which flush_deferred replays the moment
--- the interpreter is back between commands.
+-- Taking turns (jobs.lua has the rule). First, whatever ex.kind says this command
+-- must wait for. Then its :normal keys, if it queued any: the interpreter is only
+-- safe to feed when it is parked BETWEEN commands (ed.at_boundary, set by
+-- normal.lua). Parked mid-command -- the user has typed `d` and a hook fires --
+-- keys pumped now would be consumed as that d's motion; parked in insert they
+-- would land as text. So the connection waits for the boundary, and its reply
+-- means the keys have run. Mid-command we also skip the undo checkpoint, since
+-- closing the open group would split the user's insert into two undo units.
 local function handle_socket_command(ed, line)
-  local safe = ed.at_boundary ~= false
-  if safe then ed.buf:undo_checkpoint() end -- each socket command is its own undo unit
+  local src = ed.source and ed.source()
+  if src then
+    local kind, why = ex.kind(ed, line), nil
+    if kind == "quit" then why = ed.await_idle()
+    elseif kind ~= "live" then why = ed.await_buffer() end
+    if why then return why, "err" end
+    src.keys = {}
+  end
+  if ed.at_boundary ~= false then ed.buf:undo_checkpoint() end -- each socket command is its own undo unit
   local oy, ox = ed.cy, ed.cx
   local payload, status = ex.dispatch(ed, line)
   -- A socket command that MOVED the cursor restates the sticky column, so a tool
@@ -248,30 +213,20 @@ local function handle_socket_command(ed, line)
   -- aiming at a column chosen before the jump. Before the pump, so any :normal
   -- keys the command queued still fall to normal.lua's own rule.
   if ed.cy ~= oy or ed.cx ~= ox then normal.set_want_col(ed) end
+  if src and #src.keys > 0 then
+    local why = ed.await_keyboard()
+    if why then return why, "err" end
+    ed.buf:undo_checkpoint()
+    ed.inject, src.keys = src.keys, {}
+  end
   if #ed.inject > 0 then
-    if safe then
-      pump(ed)
-    else
-      ed.inject_deferred = ed.inject_deferred or {}
-      for i = 1, #ed.inject do ed.inject_deferred[#ed.inject_deferred + 1] = ed.inject[i] end
-      ed.inject = {}
-    end
+    pump(ed)
+    -- The keys may have started something that waits in its turn.
+    if src then ed.sleep(function() return not ed.kb_blocked() end) end
   end
   return payload, status
 end
 M.handle_socket_command = handle_socket_command
-
--- Replay keys that arrived over the socket while the interpreter was parked
--- mid-command, now that it is back at a boundary. Called by the poll loop after
--- keyboard input (the only thing that can complete the pending command).
-local function flush_deferred(ed)
-  if ed.at_boundary ~= false and ed.inject_deferred and #ed.inject_deferred > 0 then
-    for i = 1, #ed.inject_deferred do ed.inject[#ed.inject + 1] = ed.inject_deferred[i] end
-    ed.inject_deferred = nil
-    pump(ed)
-  end
-end
-M.flush_deferred = flush_deferred
 
 -- A request line has no length framing (commands are single ex lines), so a
 -- client that streams bytes with no newline would grow c.inbuf without bound.
@@ -279,6 +234,8 @@ M.flush_deferred = flush_deferred
 -- so the cap is a runaway backstop, not a budget.
 local INBUF_MAX = 16 * 1024 * 1024
 
+-- Runs as the connection's own coroutine (M.step_conn), so a command that waits
+-- parks here with the rest of the connection's requests still queued behind it.
 -- Returns false when the connection should be dropped (runaway input, write
 -- error, or a client drowning in unread responses).
 --
@@ -287,7 +244,8 @@ local INBUF_MAX = 16 * 1024 * 1024
 -- "%cmd <N>" line is followed by N raw bytes carrying one command that may
 -- contain newlines (c.need tracks a body in flight across reads). The upgrade
 -- is per-connection and opt-in, so old clients -- and any line that happens
--- to start with '%' as an ex range -- keep their exact meaning.
+-- to start with '%' as an ex range -- keep their exact meaning. The handshake may
+-- carry the token of the job the client is running inside (see jobs.lua).
 local function feed_conn(ed, c, data)
   local function respond(payload, status)
     local id = c.next_id
@@ -310,8 +268,10 @@ local function feed_conn(ed, c, data)
       if n then
         if n > INBUF_MAX then return false end       -- refuse an absurd body
         c.need = n
-      elseif line == "%hello 1" then
+      elseif line == "%hello 1" or line:match("^%%hello 1 %S+$") then
         c.framed = true
+        local tok = line:match("^%%hello 1 (%S+)$")
+        c.job = tok and ed.job_by_token and ed.job_by_token(tok) or nil
         respond("lvi 1", "ok")                       -- non-empty == "I speak framed"
       else
         respond(handle_socket_command(ed, line))
@@ -320,12 +280,75 @@ local function feed_conn(ed, c, data)
   end
   -- Opportunistic drain: the common case (a reading client) completes here,
   -- keeping reply latency at one write; leftovers wait for POLLOUT.
+  if c.gone then return false end                    -- hung up while we worked
   if not conn_flush(c) then return false end
   return #c.inbuf <= INBUF_MAX
 end
 M.feed_conn, M.new_conn = feed_conn, new_conn  -- exported for the protocol tests
 
+-- ---- sources (see jobs.lua) --------------------------------------------------
+-- Run what a connection has queued, unless it is parked in a command already.
+-- A client that hangs up is `gone`, but what it queued still runs: that is what
+-- `lvi -w --detach` is.
+function M.step_conn(ed, c)
+  if c.co and coroutine.status(c.co) ~= "dead" then return end
+  c.co = coroutine.create(function() c.alive = feed_conn(ed, c, "") end)
+  ed.add_source(c.co, c)
+  local ok, err = coroutine.resume(c.co)
+  if not ok then error(err, 0) end
+end
+
+-- Continue a parked source. A keyboard command that edits after waiting is still
+-- the keyboard's edit, so it arms the change hook like any other.
+local function resume_source(ed, co, src)
+  if src == ed.kb then
+    local pb, pr = ed.buf, ed.buf.rev
+    M.pump_now(ed)
+    M.note_keyboard_change(ed, pb, pr)
+    return
+  end
+  local ok, err = coroutine.resume(co)
+  if not ok then error(err, 0) end
+  if coroutine.status(co) == "dead" and #src.inbuf > 0 and src.alive ~= false then
+    M.step_conn(ed, src)                             -- arrived while it was parked
+  end
+end
+
+-- Keys from the terminal. While the keyboard is waiting they are kept, except
+-- that Ctrl-C cancels what it is waiting for, along with everything typed before
+-- it and whatever was left of the map or macro that got us here.
+function M.keyboard(ed, data)
+  if not ed.kb_blocked() then
+    local pb, pr = ed.buf, ed.buf.rev
+    for i = 1, #data do ed.inject[#ed.inject + 1] = data:byte(i) end
+    pump(ed)
+    M.note_keyboard_change(ed, pb, pr)
+    return
+  end
+  ed.typeahead = ed.typeahead .. data
+  local after = ed.typeahead:match(".*\3(.*)$")
+  if after then
+    ed.typeahead, ed.inject, ed.pending = after, {}, {}
+    ed.cancel()
+  end
+end
+
+-- Give everyone whose wait is over their turn, then the keys typed meanwhile.
+-- One key at a time, since any of them may start the next wait. Returns true if
+-- a key ran.
+function M.take_turns(ed)
+  local typed = false
+  while true do
+    ed.run_waiters(function(co, src) resume_source(ed, co, src) end)
+    if #ed.typeahead == 0 or ed.kb_blocked() then return typed end
+    local k = ed.typeahead:sub(1, 1)
+    ed.typeahead, typed = ed.typeahead:sub(2), true
+    M.keyboard(ed, k)
+  end
+end
+
 -- ---- change hooks (`:on change`) --------------------------------------------
+local PATIENCE_MS = 400 -- say what the keys are waiting for once it has taken this long
 local IDLE_MS = 150 -- debounce: fire change hooks this long after the last key
 
 -- Called after a KEYBOARD pump: if it changed the buffer (a mutation bumps
@@ -602,11 +625,9 @@ function M.run(opts)
     -- stamp; a stamp below the base, or one carrying another buffer's id, means
     -- re-run rather than retrack.
     --
-    -- Handed over in the ENV rather than served as a query, for the reason
-    -- LVI_BUFS is (below): a picker or a stepper bound to `:!`/`:silent !`
-    -- freezes the poll loop, so it could not read the log back over the socket
-    -- -- and unlike a stale line number, a socket read that never returns hangs
-    -- the editor. The env reaches a child under every spawn discipline.
+    -- Handed over in the ENV rather than served as a query so that it comes from
+    -- the same moment as the cursor and file name beside it, and so a stepper
+    -- pays for no extra round trip.
     sys.setenv("LVI_REV", buf.id .. "." .. buf.rev)
     sys.setenv("LVI_LINEMAP_BASE", buf.jbase)
     local jl = {}
@@ -624,23 +645,6 @@ function M.run(opts)
     -- so (a scratch buffer can have a real path). The slots are blank-padded, so
     -- a child tests them with a glob -- `case $LVI_FLAGS in *s*)` -- not equality.
     sys.setenv("LVI_FLAGS", bufs.flags(ed, buf))
-    -- The whole buffer list, byte-for-byte what :ls prints (index<TAB>flags<TAB>
-    -- path per line). A picker over the buffer list (contrib/lvi-buf) needs the
-    -- terminal, so it runs under `:silent !`, which freezes the poll loop -- it
-    -- can no more read `ls` back over the socket than lvi-tags can read `%p`
-    -- (see :wbuf). The env is the way past the freeze: the list is already in
-    -- the child's environment before the shell-out begins, and it is a snapshot
-    -- of a view that cannot change while the child holds the tty, so an index
-    -- read off it stays valid. Multi-line, unlike every var above it; a child
-    -- splits it with `printf '%s\n' "$LVI_BUFS"`.
-    sys.setenv("LVI_BUFS", bufs.list(ed))
-    -- The keymap, byte-for-byte what `:map` prints (lhs<TAB>rhs per line), for
-    -- the same reason and past the same freeze as LVI_BUFS above: contrib/lvi-cmd
-    -- is a picker over your own bindings, and a picker holds the tty. Rendered
-    -- by ex.maplist so the two surfaces cannot drift -- a row here parses back
-    -- through :map exactly as the listed one does, which is what lets a child
-    -- hand an lhs to :normal. Empty when nothing is bound.
-    sys.setenv("LVI_MAPS", ex.maplist(ed))
     -- The A-Z char behind a `markset`/`markjump` fire (the global-mark seam);
     -- empty for every other spawn, so no child sees a stale mark. Set transiently
     -- by normal.lua right around the fire, same discipline as the range vars below.
@@ -682,9 +686,8 @@ function M.run(opts)
   -- dies mid-flight; ignored dispositions survive exec, so the whole child tree
   -- is immune. (setsid would detach harder but has no portable -f.)
   --
-  -- No busy marker (M.blocking): the view does not wait on these, so a child
-  -- here may call back and wait on a busy view as long as it likes. LVI_BUSY is
-  -- empty between blocking spawns, and the loop never spawns during one.
+  -- It carries no job token (LVI_BUSY is blank except as a job starts): nothing
+  -- waits for it, so it may wait for the view as long as it likes.
   ed.spawn_bg = function(cmd, buf, line1, line2, col1, col2, kind)
     ed.export_context(buf)
     if line1 then sys.setenv("LVI_LINE1", line1); sys.setenv("LVI_LINE2", line2 or line1) end
@@ -695,32 +698,21 @@ function M.run(opts)
     os.execute("( trap '' HUP; " .. cmd .. " ) >/dev/null 2>&1 &")
   end
   -- Command-backed registers (`:register`): a yank/delete into the register pipes
-  -- its text to `write`; a put reads `read`'s stdout. Synchronous and tty-free --
-  -- yank/put are discrete actions and a clipboard tool (wl-copy, pbpaste, ...)
-  -- returns in well under a frame, so unlike the interactive shell-outs these run
-  -- inline without handing over the terminal, and work over the socket headless
-  -- too. The cursor context is exported first so a backend may read LVI_* if it
-  -- wants. Errors are swallowed: a missing clipboard tool degrades to a no-op put
-  -- / a discarded yank, never a broken command (the same spirit as the `ex -s`
-  -- delegation). stderr is muted so a warning can't corrupt the alt screen.
+  -- its text to `write`; a put reads `read`'s stdout. Tty-free, so they work over
+  -- the socket headless too. Errors are swallowed: a missing clipboard tool degrades
+  -- to a no-op put / a discarded yank, never a broken command (the same spirit as
+  -- the `ex -s` delegation).
   ed.reg_write = function(cmd, text)
-    ed.export_context()
-    ed.blocking(function()
-      local p = io.popen("(" .. cmd .. ") 2>/dev/null", "w")
-      if not p then return end
-      pcall(function() p:write(text) end)
-      p:close()
-    end)
+    local tmp = path.tmp()                          -- register text: keep it private
+    local f = io.open(tmp, "wb")
+    if not f then return end
+    f:write(text); f:close()
+    ed.exec(cmd, { stdin = tmp })
+    os.remove(tmp)
   end
   ed.reg_read = function(cmd)
-    ed.export_context()
-    return ed.blocking(function()
-      local p = io.popen("(" .. cmd .. ") 2>/dev/null", "r")
-      if not p then return "" end
-      local out = p:read("*a") or ""
-      p:close()
-      return out
-    end)
+    local _, out = ed.exec(cmd)
+    return out
   end
   -- Keep marks/jumps honest across edits (see make_splice_hook); bufs attaches
   -- this to each buffer as it becomes current, so it must exist before init.
@@ -750,12 +742,6 @@ function M.run(opts)
   ed.wid = opts.wid or tostring(sys.getpid())
   ed.sock_path = path.socket(ed.wid)
   local lfd = sys.listen(ed.sock_path)
-  -- A per-view scratch path (beside the socket, in the same private dir) where
-  -- `:wbuf` snapshots the live buffer for a `:silent !` tool to read -- the one
-  -- way to hand the *unsaved* buffer to a child that needs the tty, since the
-  -- tty verbs freeze the poll loop and a `%p` read would deadlock. Reaped on
-  -- exit like the socket.
-  ed.buffer_scratch = ed.sock_path .. ".buf"
   -- File-conflict stamps. Each file-backed buffer gets a stamp file beside the
   -- socket whose mtime mirrors the file's as of our last read/write (touch -r,
   -- so clock skew can't lie). ex's :w asks file_changed -- `[ file -nt stamp ]`
@@ -777,16 +763,14 @@ function M.run(opts)
   end
   for _, rec in ipairs(ed.buffers) do ed.stamp(rec.buf) end
   -- Export the view id/socket so external programs (`:!`, pickers) can drive
-  -- this view back over the socket (`lvi -w "$LVI_WID" -- ...`); LVI_BUFFER is
-  -- the scratch path above.
+  -- this view back over the socket (`lvi -w "$LVI_WID" -- ...`).
   sys.setenv("LVI_WID", ed.wid)
   sys.setenv("LVI_SOCK", ed.sock_path)
-  -- A view launched from a child another view waits on (`:!lvi other`)
-  -- inherits that view's LVI_BUSY. Clear it: the token is ours to issue
-  -- (M.blocking), and a stale one would ride into every child of THIS view.
-  -- It could never match our tokens, but the environment should tell the truth.
+  -- A view launched from another view's child (`:!lvi other`) inherits that
+  -- view's job token. It means nothing here; clear it so our children don't
+  -- carry it.
   sys.setenv("LVI_BUSY", "")
-  sys.setenv("LVI_BUFFER", ed.buffer_scratch)
+  jobs.attach(ed)
   -- `lvi -q FILE` parks the errorfile path here for a `ready` hook to consume
   -- (e.g. `on ready ... lvi-list load "$LVI_QUICKFIX" ...` in the rc). The core
   -- stays list-agnostic -- this is just one more value in the child environment,
@@ -797,12 +781,6 @@ function M.run(opts)
   ed.interp = coroutine.create(function() normal.loop(ed) end)
   local ok0, e0 = coroutine.resume(ed.interp)
   if not ok0 then error("interpreter init: " .. tostring(e0)) end
-
-  -- Feed live keyboard bytes into the funnel and let the coroutine drain them.
-  local function feed(data)
-    for i = 1, #data do ed.inject[#ed.inject + 1] = data:byte(i) end
-    pump(ed)
-  end
 
   local tty = sys.isatty(0)
 
@@ -858,8 +836,14 @@ function M.run(opts)
       end
       local extra = (#lines > rows - 1) and (" +" .. (#lines - rows + 1) .. " more") or ""
       out[#out + 1] = term.move(rows, 1) .. "\27[7m-- Press any key" .. extra .. " --\27[0m"
+      -- Hold the terminal as a :! does. That stops the repaint, and makes another
+      -- source's :! wait: with both of us reading keys, a read here could block
+      -- the poll loop for good on input the child had already taken.
+      ed.tty_job = { tty = true, src = ed.kb, cmd = "output" }
       sys.write(1, table.concat(out))
-      sys.read(0)                                     -- any key
+      ed.wait_key()
+      ed.tty_job = nil
+      ed.settle()
     end
     -- Hand the real terminal to a child (interactive programs: fzf/fzy, vim,
     -- git commit): drop to cooked mode, leave the alt screen, run fn (which may
@@ -876,45 +860,28 @@ function M.run(opts)
       saved = sys.raw_mode()
       return r
     end
-    -- Run an external command interactively; returns its exit code. `prompt`
-    -- true adds "Press ENTER" (to read line output, with the code on failure);
-    -- false = seamless resume (:silent, for full-screen programs).
+    -- Run an external command interactively; returns its exit code, and a reason
+    -- if it was not run at all. `prompt` true adds "Press ENTER" (to read line
+    -- output, with the code on failure); false = seamless resume (:silent, for
+    -- full-screen programs).
     ed.shell = function(cmd, prompt)
-      ed.export_context()
-      return ed.with_tty(function()
-        -- Only the command is a blocking spawn, not the Press-ENTER wait: a
-        -- worker it left behind may call back while the prompt sits there.
-        local st = ed.blocking(function() return os.execute(cmd) end)
-        local code = (type(st) == "number") and math.floor(st / 256) or (st and 0 or 1)
-        if prompt then
-          local note = (code ~= 0) and (" [exit " .. code .. "]") or ""
-          sys.write(1, "\r\n\27[7m-- Press ENTER to continue" .. note .. " --\27[0m")
-          sys.read(0)
-        end
-        return code
-      end)
+      local code, _, why = ed.exec(cmd, { tty = true, prompt = prompt, free = true })
+      return code, why
     end
     -- Ctrl-Z: suspend to the shell (reusing the tty dance); execution continues
     -- after `raise(SIGTSTP)` when the user runs `fg`.
     ed.suspend_self = function() ed.with_tty(sys.suspend) end
     -- Insert-mode completion (Ctrl-P/Ctrl-N -> the `on complete` command). We run
-    -- the completer synchronously, handing it the real terminal (keep=true, so a
-    -- picker/popup draws over our frame), which freezes the poll loop -- so the
-    -- completer can't read us back over the socket. We therefore feed it
-    -- everything up front: the token being completed, the line's left context and
-    -- the two advisory hints in the env, and ALL buffers' text (current first) on
-    -- stdin. Its stdout is the replacement text. normal.lua splices it in over
-    -- the token. Cross-buffer words work because the current view's other buffers
-    -- live only in memory here, not on any socket the frozen loop could answer.
-    -- One process per keypress, no state kept between them: a completer cannot
-    -- hold a session open across presses, so each press stands alone (which is
-    -- why LVI_COMPL_KIND carries no direction -- see normal.lua's complete).
+    -- the completer with the real terminal (keep=true, so a picker/popup draws
+    -- over our frame) and hand it everything up front: the token being completed,
+    -- the line's left context and the two advisory hints in the env, and ALL
+    -- buffers' text (current first) on stdin, which leaves it a plain filter that
+    -- needs no socket. Its stdout is the replacement text. normal.lua splices it
+    -- in over the token. One process per keypress, no state kept between them: a
+    -- completer cannot hold a session open across presses, so each press stands
+    -- alone (which is why LVI_COMPL_KIND carries no direction -- see normal.lua's
+    -- complete).
     ed.complete_run = function(cmd, token, left, dir, kind)
-      ed.export_context()
-      sys.setenv("LVI_COMPL_TOKEN", token or "")
-      sys.setenv("LVI_COMPL_LINE", left or "")
-      sys.setenv("LVI_COMPL_DIR", dir or "")
-      sys.setenv("LVI_COMPL_KIND", kind or "")
       local tmp = path.tmp()                          -- all buffers' text: keep it private
       local f = io.open(tmp, "wb")
       if f then
@@ -924,16 +891,15 @@ function M.run(opts)
         end
         f:close()
       end
-      local sel = ed.blocking(function() return ed.with_tty(function()
-        local p = io.popen(cmd .. " < " .. tmp, "r")    -- picker UI on /dev/tty
-        local o = p and p:read("*a") or ""
-        if p then p:close() end
-        return o
-      end, true) end)
+      local _, sel = ed.exec(("(%s) <%s"):format(cmd, sys.shq(tmp)), {
+        tty = true, capture = true, keep = true,
+        env = { LVI_COMPL_TOKEN = token or "", LVI_COMPL_LINE = left or "",
+                LVI_COMPL_DIR = dir or "", LVI_COMPL_KIND = kind or "" } })
       os.remove(tmp)
       ed.force_clear = true                             -- repaint over the picker
       return (sel or ""):match("^[^\r\n]*")             -- first line only (a line has no \n)
     end
+    ed.start_helper()
     refresh(ed)
     sys.write(1, render.frame(ed))
   else
@@ -946,7 +912,7 @@ function M.run(opts)
     for fd in pairs(conns) do sys.close(fd) end
     sys.close(lfd)
     sys.unlink(ed.sock_path)
-    -- Sweep the whole $LVI_SOCK.* namespace in one shot: our own .buf snapshot
+    -- Sweep the whole $LVI_SOCK.* namespace in one shot: our own job FIFOs
     -- and .stamp.N conflict stamps, plus any contrib per-view sidecars parked
     -- there (see path.reap_sidecars). On the crash path this runs before
     -- preserve(), which writes .recover.N afterward, so recovery files survive.
@@ -955,6 +921,7 @@ function M.run(opts)
     if saved ~= nil then sys.restore(saved) end
   end
 
+  ed.loop_live = true
   local ok, err = pcall(function()
     while ed.running do
       local fds, wfds = { lfd }, {}
@@ -963,17 +930,26 @@ function M.run(opts)
         -- Watch for writability only while a response is stuck half-sent.
         if #c.outbuf - c.outoff > 0 then wfds[#wfds + 1] = fd end
       end
-      if tty then fds[#fds + 1] = 0 end
+      fds[#fds + 1] = ed.done_fd
+      -- A child that has the terminal gets the keys, until Press-ENTER.
+      if tty and (not ed.tty_job or ed.want_key) then fds[#fds + 1] = 0 end
 
       -- Only arm the idle timeout when a keyboard change is waiting for its
-      -- `change` hooks; otherwise block indefinitely (no idle wakeups).
+      -- `change` hooks, or the keyboard for a command nobody has mentioned yet;
+      -- otherwise block indefinitely (no idle wakeups).
       local ch = ed.hooks.change
-      local armed = ed.change_pending and ch and #ch > 0
-      local ready = sys.poll(fds, armed and IDLE_MS or -1, wfds)
+      local blocked, job = ed.kb_blocked()
+      local armed = not blocked and ed.change_pending and ch and #ch > 0
+      local unsaid = tty and job and not job.tty and not job.said
+      local ready = sys.poll(fds, armed and IDLE_MS or unsaid and PATIENCE_MS or -1, wfds)
 
       -- Genuine timeout only: a nil ready is EINTR (suspend/resume, a signal),
       -- which must not masquerade as "the debounce elapsed".
-      if ready and not next(ready) then M.on_idle(ed) end
+      if ready and not next(ready) then
+        if unsaid then
+          ed.say_waiting(job)
+        else M.on_idle(ed) end
+      end
       ready = ready or {}
 
       -- Terminal resize handling without SIGWINCH. The alternative -- a signal
@@ -995,6 +971,7 @@ function M.run(opts)
         end
       end
 
+      if ready[ed.done_fd] then ed.read_done() end
       if ready[lfd] then
         local cfd = sys.accept(lfd)
         if cfd then
@@ -1009,7 +986,12 @@ function M.run(opts)
             sys.close(fd); conns[fd] = nil     -- write error / client not reading
           elseif bit.band(re, bit.bnot(sys.POLLOUT)) ~= 0 then
             local data = sys.read(fd)
-            if not (data and feed_conn(ed, c, data)) then
+            if data then
+              c.inbuf = c.inbuf .. data
+              M.step_conn(ed, c)
+            else c.gone = true end
+            if c.gone or c.alive == false or #c.inbuf > INBUF_MAX then
+              c.gone = true
               sys.close(fd); conns[fd] = nil   -- EOF, runaway line, or dead writer
             end
           end
@@ -1020,17 +1002,21 @@ function M.run(opts)
         local data = sys.read(0)
         if not data then
           ed.running = false
+        elseif ed.want_key then
+          ed.want_key = false                  -- any key; it means nothing else
         else
-          local pb, pr = ed.buf, ed.buf.rev
           kbd = true
-          feed(data)
-          M.note_keyboard_change(ed, pb, pr)
+          M.keyboard(ed, data)
         end
       end
-      -- Keyboard input may have completed the command a socket key-injection
-      -- arrived in the middle of; replay the deferred keys now. After
-      -- note_keyboard_change so their edits stay socket-attributed (no hook).
-      flush_deferred(ed)
+      if M.take_turns(ed) then kbd = true end
+      -- A parked connection's reply is written when it resumes, not when its
+      -- request arrived, so push it out now.
+      for fd, c in pairs(conns) do
+        if #c.outbuf > c.outoff and not conn_flush(c) then
+          c.gone = true; sys.close(fd); conns[fd] = nil
+        end
+      end
 
       refresh(ed)
       -- `on scroll` fires the instant a KEYBOARD action moved the viewport top
@@ -1042,7 +1028,7 @@ function M.run(opts)
       if kbd and ed.running and (ed.top ~= ptop or ed.topsub ~= psub) then
         M.fire(ed, "scroll")
       end
-      if tty and ed.running then
+      if tty and ed.running and not ed.tty_job then
         -- A full clear precedes the frame only when something requested it (a
         -- resize, Ctrl-L, or :redraw); normal repaints stay incremental via the
         -- renderer's per-row clr_eol.

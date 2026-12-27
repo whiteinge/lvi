@@ -55,15 +55,6 @@ function M.socket(wid)
   return M.dir() .. "/" .. wid
 end
 
--- The view's busy marker, beside its socket. While the editor is blocked on a
--- child it waits for, this file holds the token that child carries in
--- $LVI_BUSY (editor.blocking); `lvi -w` reads both to refuse, instead of
--- hang, when that child calls back (client.lua). A `.busy` sidecar, so
--- reap_sidecars sweeps a crashed view's with the rest.
-function M.busy(sockpath)
-  return sockpath .. ".busy"
-end
-
 -- A private temp-file path. os.tmpname points at world-readable /tmp with a
 -- predictable name -- unacceptable for what the editor writes out through temp
 -- files (whole buffer contents: ex delegation, filters, completion), and the
@@ -77,8 +68,14 @@ function M.tmp()
   return ("%s/tmp.%d.%d"):format(M.dir(), sys.getpid(), tmp_n)
 end
 
+-- Read a temp file back whole; "" if it isn't there.
+function M.slurp(p)
+  local f = io.open(p, "rb"); if not f then return "" end
+  local s = f:read("*a") or ""; f:close(); return s
+end
+
 -- Reap a view's sidecar files: everything sharing its socket-path prefix. Core's
--- own per-view litter (sockpath.buf, sockpath.stamp.N) lives there, and contrib
+-- own per-view litter (sockpath.done/.req, sockpath.stamp.N) lives there, and contrib
 -- tools park their per-view state at $LVI_SOCK.<suffix> by convention (lvi-list's
 -- .lists/ + .focus, lvi-spell's .spell, lvi-fmt's .last, ...). None of it is
 -- reaped by unlinking the socket alone, so once the socket goes those siblings

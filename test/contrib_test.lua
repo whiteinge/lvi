@@ -2312,26 +2312,27 @@ wait
         write(d .. "/src.lua", "a\nb\nfunction f() end\n")
         write(d .. "/path", d .. "/src.lua\n")
         write(d .. "/tags", tagsfile("f\tsrc.lua\t/^function f() end$/;\"\tf\n"))
+        write(d .. "/buffer", read(d .. "/src.lua"))
         run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_FILE = d .. "/src.lua",
               LVI_TAG_FILE = d .. "/tags", LVI_PICKER = "false" }, "lvi-tagfile f")
-        expect(read(d .. "/log")).to.equal("pos 3 1 byte jump\nnormal ^\n")
+        expect(read(d .. "/log")).to.equal("%p\npos 3 1 byte jump\nnormal ^\n")
         cleanup(d)
       end)
 
-      -- The tags file is as old as the last ctags run; the :wbuf snapshot is as
+      -- The tags file is as old as the last ctags run; the live buffer is as
       -- new as this press. Two lines added above the definition, and the jump
       -- follows them.
-      it("re-finds a pattern in the buffer snapshot, not the stale file", function()
+      it("re-finds a pattern in the live buffer, not the stale file", function()
         if not have_readtags() then return end
         local d = stub({})
         write(d .. "/src.lua", "a\nb\nfunction f() end\n")
-        write(d .. "/snap", "new\nnew\na\nb\nfunction f() end\n")
+        write(d .. "/buffer", "new\nnew\na\nb\nfunction f() end\n")
         write(d .. "/path", d .. "/src.lua\n")
         write(d .. "/tags", tagsfile("f\tsrc.lua\t3;/^function f() end$/;\"\tf\n"))
         run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_FILE = d .. "/src.lua",
-              LVI_BUFFER = d .. "/snap", LVI_TAG_FILE = d .. "/tags",
+              LVI_TAG_FILE = d .. "/tags",
               LVI_PICKER = "false" }, "lvi-tagfile f")
-        expect(read(d .. "/log")).to.equal("pos 5 1 byte jump\nnormal ^\n")
+        expect(read(d .. "/log")).to.equal("%p\npos 5 1 byte jump\nnormal ^\n")
         cleanup(d)
       end)
 
@@ -2470,11 +2471,13 @@ wait
       end
 
       local function pick(d, what, extra)
-        local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_MAPS = MAPS,
+        local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
                       LVI_PICKER = picker(d), PICK = what }
         for k, v in pairs(extra or {}) do env[k] = v end
+        write(d .. "/map", MAPS .. "\n")
         run(env, "contrib/lvi-cmd")
-        return read(d .. "/log"), read(d .. "/rows")
+        -- The keymap read opens every conversation; what follows is the pick.
+        return (read(d .. "/log"):gsub("^map\n", "")), read(d .. "/rows")
       end
 
       it("runs a picked binding by injecting its lhs, not its rhs", function()
@@ -2505,13 +2508,12 @@ wait
 
       -- A tool can want a range or arguments, so the pick seeds the ':' prompt
       -- and stops -- no <CR> -- in the spawn form its header's `Spawn:` line
-      -- declares. Seeding `silent !` for a tool that calls back into the view
-      -- and waits (lvi-ftype) froze the editor.
+      -- declares.
       it("seeds the prompt in the spawn form the tool's header declares", function()
         local cases = {
           { "cmd  lvi-ftype ",   "normal :bg lvi-ftype\n" },
           { "cmd  lvi-buf ",     "normal :silent !lvi-buf\n" },
-          { "cmd  lvi-tags ",    "wbuf\nnormal :silent !lvi-tags\n" },
+          { "cmd  lvi-tags ",    "normal :silent !lvi-tags\n" },
           { "cmd  lvi-reflow ",  "normal :.!lvi-reflow\n" },
           { "cmd  lvi-comment ", "normal :set operatorfunc=lvi-comment\n" },
           { "cmd  lvi-lsp ",     "normal :bg lvi-lsp\n" },        -- a `--` header
@@ -2548,17 +2550,17 @@ wait
         local d = stub({})
         write(d .. "/pick", "#!/bin/sh\ncat >/dev/null\nprintf 'cmd  lvi-zzgone\\n'\n")
         os.execute("chmod +x '" .. d .. "/pick'")
-        local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_MAPS = MAPS,
+        local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
                       LVI_PICKER = d .. "/pick" }
         run(env, "printf '# Spawn: bg\\n' | contrib/lvi-cmd")
-        expect(read(d .. "/log")).to.equal("normal :silent !lvi-zzgone\n")
+        expect(read(d .. "/log")).to.equal("map\nnormal :silent !lvi-zzgone\n")
         cleanup(d)
       end)
 
       -- Every contrib tool declares its form, so none falls through to the guess.
       it("finds a Spawn: line in every contrib tool", function()
         local p = io.popen("cd contrib && for f in lvi-*; do [ -x \"$f\" ] || continue; "
-          .. "grep -Eq '^(#|--) Spawn: (bg|tty|wbuf|filter|operator|none)$' \"$f\" || echo \"$f\"; done")
+          .. "grep -Eq '^(#|--) Spawn: (bg|run|tty|filter|operator|none)$' \"$f\" || echo \"$f\"; done")
         expect(p:read("*a")).to.equal("")
         p:close()
       end)
@@ -2583,11 +2585,9 @@ wait
         cleanup(d)
       end)
 
-      -- Aimed at another view, lvi is live and $LVI_MAPS is somebody else's, so
-      -- the keymap has to come over the socket.
-      it("reads the keymap over the socket when given -w", function()
+      it("works from outside the view when given -w", function()
         local d = stub({})
-        local env = { LVI = STUB, STUB_DIR = d, LVI_MAPS = MAPS,
+        local env = { LVI = STUB, STUB_DIR = d,
                       LVI_PICKER = picker(d), PICK = "cmd  lvi-list" }
         run(env, "contrib/lvi-cmd -w w9")
         expect(read(d .. "/log")).to.equal("map\nnormal :bg lvi-list\n")

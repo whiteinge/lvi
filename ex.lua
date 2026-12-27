@@ -397,34 +397,15 @@ local function do_histyle(ed, args)
   return "", "ok"
 end
 
--- Run cmd and capture stdout; returns stdout, exit_code. The exit code comes via
--- a temp file (`; echo $?`) since LuaJIT's popen:close() doesn't surface it, and
--- WITHOUT capturing stderr (which would fight an interactive finder's UI). On a
--- tty, ed._silent hands the child the real terminal (ed.with_tty) so fzy/fzf can
--- draw while we still capture its selection.
-local function slurp(path)
-  local h = io.open(path, "r"); if not h then return "" end
-  local s = h:read("*a") or ""; h:close(); return s
-end
-
--- Returns stdout, exit_code, stderr. stderr is captured to a temp file ONLY for
--- non-interactive commands (so it can go in an error message and not flash onto
--- the alt screen); an interactive finder keeps its stderr (that's its UI).
-local function run_capture(ed, cmd)
-  if ed.export_context then ed.export_context() end    -- stamp LVI_FILE/LINE/COL/CWORD
-  local interactive = ed._silent and ed.with_tty
-  local codef, errf = vpath.tmp(), vpath.tmp()  -- private dir, not world-readable /tmp
-  local redir = interactive and "" or (" 2>" .. errf)
-  local run = function()
-    local p = io.popen(cmd .. redir .. "; echo $? >" .. codef, "r")
-    local o = p and p:read("*a") or ""
-    if p then p:close() end
-    return o
-  end
-  local out = ed.blocking(function() return interactive and ed.with_tty(run) or run() end)
-  local code = tonumber((slurp(codef):match("%d+"))) or 0
-  local err = interactive and "" or slurp(errf)
-  os.remove(codef); os.remove(errf)
+-- Run cmd and capture stdout; returns stdout, exit_code, stderr. On a tty,
+-- ed._silent hands the child the real terminal so fzy/fzf can draw while we still
+-- capture its selection, and then stderr is its UI and is not returned.
+--
+-- `free` says the output is not going into the buffer, so other sources may edit
+-- while it runs (see jobs.lua).
+local function run_capture(ed, cmd, free, env)
+  local interactive = ed._silent and ed.with_tty and true
+  local code, out, err = ed.exec(cmd, { free = free, env = env, tty = interactive, capture = interactive })
   return out, code, err
 end
 
@@ -436,7 +417,7 @@ end
 -- POSIX ex file-argument expansion. The spec: a file argument containing any
 -- of ~ { [ * ? $ " ' ` \ "shall be subjected to the process of shell
 -- expansions", via the shell echoing the text back to ex. We do exactly that
--- (through run_capture, which stamps the LVI_* context vars first), so tilde,
+-- (through ed.exec, which stamps the LVI_* context vars first), so tilde,
 -- $VAR -- including $LVI_FILE, this editor's substitute for ex's % -- and
 -- globs all mean whatever sh(1) says; no expansion code of our own. One
 -- deliberate departure from the spec's letter: the reprint verb is
@@ -491,7 +472,7 @@ end
 
 -- Write bytes to a path, replacing or appending. The plain-bytes counterpart
 -- to Buffer:write, for the writes that are NOT the buffer saving itself: a
--- partial range, an append, the :wbuf snapshot. Returns true, or nil + a
+-- partial range, an append. Returns true, or nil + a
 -- message.
 --
 -- `backup` runs Buffer:write's dance -- the whole new text into PATH.lvi~
@@ -501,7 +482,7 @@ end
 -- them, and a write cut short leaves neither the old nor the new, whoever's
 -- file it is. (`:1,2w` with no name replaces the buffer's OWN file, which was
 -- the case that made the identity reading wrong.) An append only adds, so it
--- has nothing to lose; :wbuf's snapshot is regenerated on demand.
+-- has nothing to lose.
 local function write_text(path, body, append, backup)
   local bak = path .. ".lvi~"
   local bf = backup and not append and io.open(bak, "wb")
@@ -527,11 +508,12 @@ end
 local function do_shell(ed, cmd)
   if cmd == "" then return "no command", "err" end
   if ed.shell then                                    -- interactive on a tty
-    local code = ed.shell(cmd, not ed._silent)
+    local code, why = ed.shell(cmd, not ed._silent)
+    if why and why ~= "" then return why, "err" end
     if code ~= 0 then return ("shell failed: exit %d"):format(code), "err" end
     return "", "ok"
   end
-  local out, code, err = run_capture(ed, cmd)         -- socket/headless: capture
+  local out, code, err = run_capture(ed, cmd, true)   -- socket/headless: capture
   if code ~= 0 then return ("!" .. cmd .. ": " .. fail_reason(err, code)), "err" end
   return out, "ok"
 end
@@ -600,7 +582,7 @@ local function run_ex(ed, exe, text, script)
   local wf = io.open(tmp, "wb"); wf:write(text); wf:close()
   wf = io.open(sf, "wb"); wf:write(script, "\n"); wf:close()
   local _, code = run_capture(ed, ("%s -s '%s' < '%s'"):format(exe, tmp, sf))
-  local result = slurp(tmp)
+  local result = vpath.slurp(tmp)
   os.remove(tmp); os.remove(sf)
   return result, code
 end
@@ -706,23 +688,15 @@ end
 
 -- Run a :textobj/:motion filter and return its stdout. The view's marks go along
 -- in $LVI_MARKS, one "MARK LINE COL" per line, sorted by name (the shape of
--- `:marks` minus the text). A filter runs while the editor is blocked on it, so it
--- cannot ask for them over the socket the way a :bg tool can: whatever it may need
--- has to be handed over, like the cursor. Every set mark is passed, ` ' and .
--- included; which ones matter is the tool's policy. Cleared afterwards so a later
--- child never reads stale positions.
+-- `:marks` minus the text). It could ask for them over the socket, but handed over
+-- they come from the same moment as the text and cursor it was given, and most
+-- filters then need no client at all. Every set mark is passed, ` ' and .
+-- included; which ones matter is the tool's policy.
 local function run_filter(ed, full)
   local ms = {}
   for m, p in pairs(ed.marks) do ms[#ms + 1] = ("%s %d %d"):format(m, p[1], p[2]) end
   table.sort(ms)
-  sys.setenv("LVI_MARKS", table.concat(ms, "\n"))
-  local out = ed.blocking(function()
-    local p = io.popen(full, "r")
-    local o = p and p:read("*a") or ""
-    if p then p:close() end
-    return o
-  end)
-  sys.setenv("LVI_MARKS", "")
+  local _, out = ed.exec(full, { env = { LVI_MARKS = table.concat(ms, "\n") } })
   return out
 end
 
@@ -778,9 +752,7 @@ end
 --   arg       the prompted argument (a search pattern), "" for a key that does
 --             not prompt. $LVI_SOCK and $LVI_WID are in the environment (static
 --             per view) if the tool wants to keep state or call back, and
---             $LVI_MARKS holds the marks (run_filter above); the rest of
---             the $LVI_* set is refreshed only for spawned hooks, so position
---             comes from argv, not the environment.
+--             $LVI_MARKS holds the marks (run_filter above).
 -- It prints ONE line to stdout, then exits:
 --   char L C [incl]   a charwise target, 1-based, byte column. Exclusive like
 --                     vi's search unless `incl` follows, so `d/foo` stops before
@@ -862,8 +834,7 @@ end
 
 -- The map table as `lhs<TAB>rhs` rows, sorted by the RAW lhs so a leader's
 -- bindings group together. `only` restricts it to one lhs (the :map LHS query).
--- Shared with editor.lua, which stamps the same rows into $LVI_MAPS for
--- children (contrib/lvi-cmd): one rendering, one format, both surfaces.
+-- contrib/lvi-cmd parses these rows.
 function M.maplist(ed, only)
   local keys = {}
   for lhs in pairs(ed.maps) do
@@ -944,9 +915,34 @@ end
 -- here silently changes the meaning of any script that was reaching ex through
 -- the fallthrough. Additions must also land in the manpage's owned-names note;
 -- :sysex is the pin for scripts that want the system ex's semantics regardless.
-local CMDS = {}
-local function def(names, fn)
-  for name in names:gmatch("%S+") do CMDS[name] = fn end
+--
+-- `kind` says what a command from the socket must wait for (see jobs.lua):
+--   nil      the buffer: it may touch the text, the cursor, or which buffer is
+--            current. The default, so a command nobody thought about is safe.
+--   "live"   nothing. It only reads, or sets something a running filter's
+--            result cannot disturb (highlights and marks in the margin move
+--            with the text).
+--   "query"  nothing when it has no argument (it reports), else the buffer.
+--   "quit"   everything: lvi must not exit under a running command.
+local CMDS, KINDS = {}, {}
+local function def(names, fn, kind)
+  for name in names:gmatch("%S+") do CMDS[name] = fn; KINDS[name] = kind end
+end
+
+-- The kind of a whole command line. A bare :!cmd is live: it waits for the
+-- terminal, not the buffer. :silent is whatever it wraps, and :ifrev needs the
+-- buffer even for a command that wouldn't, but must not smuggle a quit past it.
+function M.kind(ed, line)
+  local a, _, rest = parse_range(ed, line)
+  local word, bang, args = rest:match("^%s*(%a*)(!?)%s*(.-)%s*$")
+  if word == "" then return (bang == "!" and not a) and "live" or nil end
+  if word == "silent" or word == "sil" then return M.kind(ed, args) end
+  if word == "ifrev" then
+    return M.kind(ed, args:match("^%S+%s+(.+)$") or "") == "quit" and "quit" or nil
+  end
+  local k = KINDS[word]
+  if k == "query" then return args == "" and "live" or nil end
+  return k
 end
 
 -- The command window (:cmdwin). A scratch buffer holding recent history, one
@@ -999,7 +995,7 @@ def("q quit", function(ed, c)
   end
   ed.running = false
   return "", "ok"
-end)
+end, "quit")
 
 -- POSIX write, all three forms; the range defaults to the whole buffer:
 --
@@ -1083,22 +1079,6 @@ def("w write", function(ed, c)
   return do_write_file(ed, c, from, to, whole, target, append)
 end)
 
--- Snapshot the live buffer (unsaved edits and all) to the per-view scratch
--- path (ed.buffer_scratch, exported as $LVI_BUFFER). The companion to
--- `:silent !` for a tool that needs BOTH the terminal and the live buffer (a
--- picker built from unsaved text, e.g. contrib/lvi-tags), which the frozen
--- poll loop otherwise can't serve over the socket. Runs inline, before any
--- shell-out freezes us. We write the bytes ourselves rather than via
--- buf:write, which would REPOINT buf.path to the scratch file and clear
--- modified -- this must leave the buffer's identity and dirty state alone.
-def("wbuf", function(ed)
-  local p = ed.buffer_scratch
-  if not p then return "no buffer scratch path", "err" end
-  local ok, err = write_text(p, ed.buf:text())
-  if not ok then return "wbuf failed: " .. err, "err" end
-  return "", "ok"
-end)
-
 -- :x writes only when the buffer is modified, then quits -- so on a clean
 -- buffer it leaves the file's mtime untouched (its whole reason to exist
 -- over :wq, which always writes). An explicit target (:x file) is a save-as,
@@ -1126,7 +1106,7 @@ def("wq x", function(ed, c)
   if status ~= "ok" then return payload, status end
   ed.running = false
   return "", "ok"                                    -- quitting: nothing to print
-end)
+end, "quit")
 
 -- :[range]d[elete] [buffer] -- delete the lines, saving them to a register just
 -- like the normal-mode `d` operator: always the unnamed '"' (and the numbered
@@ -1156,7 +1136,7 @@ end)
 def("p print", function(ed, c)
   local from, to = line_range(ed, c.a, c.b)
   return table.concat(ed.buf:get(from, to), "\n"), "ok"
-end)
+end, "live")
 
 -- POSIX `file [file]`: with an argument, set the buffer's pathname; either way,
 -- report it. The argument form is the repoint-WITHOUT-writing primitive. `:w
@@ -1188,7 +1168,7 @@ def("f file", function(ed, c)
   -- Match the status line (render): a pathless buffer reports its display name
   -- ([stdin], [Command Line], ...) if it has one, else the generic label.
   return ('"%s" %d lines'):format(ed.buf.path or ed.buf.name or "[No File]", ed.buf:nlines()), "ok"
-end)
+end, "query")
 
 -- :path -- the buffer's file path, machine-readable: exactly the path (as
 -- opened; the same value hooks see in $LVI_FILE), empty for a pathless buffer
@@ -1196,7 +1176,7 @@ end)
 -- format with sed, which breaks silently if that wording ever shifts.
 def("path", function(ed)
   return ed.buf.path or "", "ok"
-end)
+end, "query")
 
 -- :undojoin -- join the NEXT change with the last undo group (vim's :undojoin).
 -- The seam a socket tool interleaves between its commands so a multi-command
@@ -1336,7 +1316,7 @@ def("map", function(ed, c)
   end
   ed.maps[parse_keys(lhs)] = parse_keys(rhs)
   return "", "ok"
-end)
+end, "query")
 
 def("unmap", function(ed, c)
   if c.args == "" then return "usage: unmap LHS", "err" end
@@ -1371,6 +1351,38 @@ def("bg", function(ed, c)
     else ed.spawn_bg(c.args) end
   end
   return "", "ok"
+end, "live")
+
+-- A typed range for a spawned command: $LVI_LINE1/$LVI_LINE2, nil without one.
+local function range_env(ed, c)
+  if not c.a then return nil end
+  local from, to = line_range(ed, c.a, c.b)
+  return { LVI_LINE1 = from, LVI_LINE2 = to }
+end
+
+-- :[range]run CMD -- run a shell command and wait for it, without giving it the terminal
+-- (tmux's `run-shell`). Between :! and :bg: like :! the keys typed meanwhile wait
+-- and then run in order, so `:run lvi-fmt` followed by :w saves formatted text;
+-- like :bg the screen is left alone. Output comes back as any ex command's does,
+-- and a failure shows the first line of stderr. Ctrl-C cancels it. A range arrives
+-- as it does for :bg.
+def("run", function(ed, c)
+  if c.args == "" then return "no command", "err" end
+  local out, code, err = run_capture(ed, c.args, true, range_env(ed, c))
+  if code ~= 0 then return "run: " .. fail_reason(err, code), "err" end
+  return (out:gsub("\n$", "")), "ok"
+end, "live")
+
+-- :ifrev REV CMD -- run CMD only if the current buffer is still at REV, the value
+-- $LVI_REV had when the tool was started. For a tool that reads the buffer, works
+-- for a while, then edits: waiting your turn orders the edits but cannot make an
+-- answer computed from old text fit the new. Checked after the wait for the
+-- buffer, and nothing can come between the check and CMD.
+def("ifrev", function(ed, c)
+  local rev, cmd = c.args:match("^(%S+)%s+(.+)$")
+  if not rev then return "usage: ifrev REV COMMAND", "err" end
+  if rev ~= ed.buf.id .. "." .. ed.buf.rev then return "buffer changed", "err" end
+  return M.dispatch(ed, cmd)
 end)
 
 -- :prompt PROMPT CMD -- read a line from the keyboard under PROMPT, then run
@@ -1391,7 +1403,7 @@ end)
 -- text about to reach a shell, and interpolating it would make quoting the
 -- binding's problem (and `$(rm -rf ~)` the user's). The binding quotes the
 -- expansion; the shell does the rest. That does mean CMD must be one of the
--- surfaces export_context feeds -- `bg`, `!`, `silent !` -- since an ex command
+-- surfaces export_context feeds -- `bg`, `run`, `!`, `silent !` -- since an ex command
 -- proper (`e`, `w`) never sees the variable except through its own shell
 -- expansion.
 --
@@ -1420,14 +1432,11 @@ end)
 
 -- POSIX :sh -- an interactive shell; exit it to return to the editor. With
 -- LVI_WID in its environment this doubles as the path-completion escape hatch:
--- build a path with the shell's own completion, queue a write for this view
--- (`lvi -w "$LVI_WID" -d -- "w $PWD/name"`), and exit -- it runs the moment we
--- resume. Detached (-d) is the only way in: our loop is frozen while the shell
--- runs (as under any tty shell-out), so a synchronous client would hang, and
--- once hook children fill the listen backlog even connect() blocks.
+-- build a path with the shell's own completion and write to it from there
+-- (`lvi -w "$LVI_WID" -- "w $PWD/name"`). The view answers while the shell runs.
 def("sh shell", function(ed)
   return do_shell(ed, os.getenv("SHELL") or "sh")
-end)
+end, "live")
 
 -- `args`/`ar` are POSIX ex's "write the argument list, current entry marked".
 -- With one list that is exactly this listing, current entry marked `%`, so they
@@ -1435,7 +1444,7 @@ end)
 -- Unlike the file walk this shows scratch buffers too: they are resident, and
 -- the walk skipping them is no reason to hide them from the one command that
 -- says what is open.
-def("ls buffers files args ar", function(ed) return bufs.list(ed), "ok" end)
+def("ls buffers files args ar", function(ed) return bufs.list(ed), "ok" end, "live")
 
 -- :cmdwin [seed] -- open the command window (see the helpers above). An optional
 -- seed becomes the trailing/current line, so Ctrl-F at the ':' prompt can carry
@@ -1479,7 +1488,7 @@ def("qa qall quitall", function(ed, c)
   end
   ed.running = false
   return "", "ok"
-end)
+end, "quit")
 
 def("wa wall", function(ed, c)
   local n, err = write_all(ed, c.bang)
@@ -1496,7 +1505,7 @@ def("xa xall wqa wqall", function(ed, c)
   if err then return err, "err" end
   ed.running = false
   return "", "ok"
-end)
+end, "quit")
 
 -- Quit unconditionally, discarding any changes, and make the editor process
 -- exit non-zero -- the scriptable "abort" (git commit et al. treat a nonzero
@@ -1506,13 +1515,13 @@ def("cq cquit", function(ed, c)
   ed.exit_code = tonumber(c.args) or 1
   ed.running = false
   return "", "ok"
-end)
+end, "quit")
 
 def("set se", function(ed, c) return do_set(ed, c.args) end)
-def("hl", function(ed, c) return do_hl(ed, c.args) end)          -- transient ranges
-def("hi highlight", function(ed, c) return do_histyle(ed, c.args) end) -- theme
-def("nohl nohlsearch", function(ed) ed.highlights = {}; return "", "ok" end)
-def("gutter", function(ed, c) return do_gutter(ed, c.args) end)   -- left-margin marks
+def("hl", function(ed, c) return do_hl(ed, c.args) end, "live")          -- transient ranges
+def("hi highlight", function(ed, c) return do_histyle(ed, c.args) end, "live") -- theme
+def("nohl nohlsearch", function(ed) ed.highlights = {}; return "", "ok" end, "live")
+def("gutter", function(ed, c) return do_gutter(ed, c.args) end, "live")   -- left-margin marks
 
 -- :[range]fold -- create a closed fold over the address range (>= 2 lines).
 -- With no range, args may carry one or more "L1,L2" specs (space-separated), so
@@ -1651,7 +1660,7 @@ end)
 --
 -- `prompt` (the literal word, before CMD) makes the key read a line first, under
 -- KEY as the prompt character -- which is what makes `/` feel like `/`. The
--- editor does the prompting, not the tool: the tool is a popen child of an editor
+-- editor does the prompting, not the tool: the tool is a child of an editor
 -- holding the terminal in raw mode, so a `read` of its own would take raw
 -- keystrokes with no echo. A key without `prompt` works from the cursor (`*` on
 -- the word under it, `]c` on the next hunk) and gets "" as its argument.
@@ -1787,7 +1796,7 @@ end
 def("registers reg display", function(ed, c)
   if c.bang then return do_register_raw(ed, c.args) end
   return do_registers(ed, c.args)
-end)
+end, "live")
 
 -- :marks [chars] (Vim's :marks) -- list this buffer's marks, one line each as
 -- "mark line col text" (text is the marked line, leading blanks stripped; col is
@@ -1817,7 +1826,7 @@ local function do_marks(ed, args)
   if #rows == 0 then return "no marks", "ok" end
   return table.concat(rows, "\n"), "ok"
 end
-def("marks", function(ed, c) return do_marks(ed, c.args) end)
+def("marks", function(ed, c) return do_marks(ed, c.args) end, "live")
 
 -- :hooks [event ...] -- list the registered :on hooks, one `event<TAB>cmd` row
 -- per hook, in the :marks/:registers listing mold. A DISPLAY for the human
@@ -1841,7 +1850,7 @@ def("hooks", function(ed, c)
   end
   if #rows == 0 then return "no hooks", "ok" end
   return table.concat(rows, "\n"), "ok"
-end)
+end, "live")
 
 -- Mirror of normal.lua's mark_event (ex must NOT require normal -- normal
 -- requires ex, so that dependency runs one way only). Fires the global-mark seam
@@ -1918,8 +1927,8 @@ local function do_poslist(ed, store, empty)
   if store.idx > #store.list then rows[#rows + 1] = ">" end  -- at the edge
   return table.concat(rows, "\n"), "ok"
 end
-def("jumps", function(ed) return do_poslist(ed, ed.jumps, "no jumps") end)
-def("changes", function(ed) return do_poslist(ed, ed.changes, "no changes") end)
+def("jumps", function(ed) return do_poslist(ed, ed.jumps, "no jumps") end, "live")
+def("changes", function(ed) return do_poslist(ed, ed.changes, "no changes") end, "live")
 
 -- :fire [EVENT] -- raise an event by hand (default: change). The change
 -- hooks are deliberately armed only by keyboard edits (the anti-loop gate,
@@ -1936,7 +1945,7 @@ def("fire", function(ed, c)
   if event == "change" then ed.change_pending = true
   elseif ed.fire_event then ed.fire_event(event) end
   return "", "ok"
-end)
+end, "live")
 
 -- :pos [LINE [COL [UNIT]]] [jump] -- query or set the cursor. Bare :pos reports
 -- line<TAB>col (a 1-based BYTE column, matching :marks and Vim's `" mark). With
@@ -2011,7 +2020,7 @@ def("pos", function(ed, c)
   normal.clamp(ed)
   if isjump and (ed.cy ~= oy or ed.cx ~= ox) then normal.record_jump(ed, oy, ox) end
   return "", "ok"
-end)
+end, "query")
 
 -- Viewport-top query/set -- the socket sibling of :pos, exposing the scroll
 -- position so an external tool can read it and drive it (scrollbind: bind two
@@ -2028,7 +2037,7 @@ def("top", function(ed, c)
   ed.cy, ed.cx = n, 1
   ed.top, ed.topsub = n, 0
   return "", "ok"
-end)
+end, "query")
 
 -- :status NAME [TEXT] -- set (or clear, if TEXT is empty) a named segment in
 -- the status line. Generic: the editor knows nothing about what fills it --
@@ -2040,9 +2049,9 @@ def("status", function(ed, c)
   if not name then return "usage: status NAME [TEXT]", "err" end
   ed.status[name] = (text ~= "") and text or nil
   return "", "ok"
-end)
+end, "live")
 
-def("echo", function(ed, c) return c.args, "ok" end)
+def("echo", function(ed, c) return c.args, "ok" end, "live")
 
 -- :msg / :msge TEXT -- write this view's one-line message (status line, left).
 -- Distinct from :echo, which RETURNS text to the caller (the ':' prompt renders
@@ -2055,21 +2064,27 @@ def("echo", function(ed, c) return c.args, "ok" end)
 -- text is always legible, the theme only adds emphasis. Newlines collapse (the
 -- status line is one row); the message clears on the next normal-mode key, like
 -- every other message.
-def("msg", function(ed, c) ed.message = (c.args:gsub("\n", " ")); ed.message_hl = "Message"; return "", "ok" end)
-def("msge", function(ed, c) ed.message = (c.args:gsub("\n", " ")); ed.message_hl = "Error"; return "", "ok" end)
+def("msg", function(ed, c) ed.message = (c.args:gsub("\n", " ")); ed.message_hl = "Message"; return "", "ok" end, "live")
+def("msge", function(ed, c) ed.message = (c.args:gsub("\n", " ")); ed.message_hl = "Error"; return "", "ok" end, "live")
 
 -- Force a full-screen redraw on the next paint (the driver honors
 -- ed.force_clear). Same gesture as Ctrl-L, reachable over the socket so a
 -- tool can repair the screen -- e.g. after a resize while the view is idle.
-def("redraw", function(ed) ed.force_clear = true; return "", "ok" end)
+def("redraw", function(ed) ed.force_clear = true; return "", "ok" end, "live")
 
 -- The send-keys escape hatch: feed the argument as normal-mode keystrokes
 -- into the interpreter's input funnel. This is what gives the socket (and
 -- the ':' prompt) full normal-mode power for the operations ex can't express
 -- (cursor-relative edits like 2dw, ci"). The driver drives the coroutine to
 -- consume them; from the ':' prompt the running coroutine consumes them next.
+--
+-- From a socket connection the keys go on that connection's own list, not
+-- straight into ed.inject: the keyboard may be parked mid-command with keys of
+-- its own still there. editor.lua runs them when the keyboard is free.
 def("normal norm", function(ed, c)
-  local function push(s) for i = 1, #s do ed.inject[#ed.inject + 1] = s:byte(i) end end
+  local src = ed.source and ed.source()
+  local keys = src and src.keys or ed.inject
+  local function push(s) for i = 1, #s do keys[#keys + 1] = s:byte(i) end end
   if c.a then
     -- :[range]normal -- run the keys once per line in the range, the block-visual
     -- and multi-cursor workhorse. Built as one flat key stream (the pump drains
@@ -2082,7 +2097,7 @@ def("normal norm", function(ed, c)
     -- skip or repeat lines; :normal is for per-line edits, and :g//d, :d, :m are
     -- the tools for changing the line count.
     local from, to = line_range(ed, c.a, c.b)
-    for ln = from, to do push(tostring(ln) .. "G"); push(c.args); ed.inject[#ed.inject + 1] = 27 end
+    for ln = from, to do push(tostring(ln) .. "G"); push(c.args); keys[#keys + 1] = 27 end
   else
     push(c.args)
   end

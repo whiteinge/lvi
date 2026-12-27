@@ -7,8 +7,8 @@
 #     :map <Bslash>f :silent !lvi-open<CR>
 #
 # Run via `:silent !` so the finder gets a clean terminal (lvi hands it the tty).
-# The chosen file is sent back with --detach (fire-and-forget): a synchronous
-# callback would deadlock, since lvi is blocked while this script runs.
+# The chosen file is sent back with --detach, so the switch lands without holding
+# up our exit.
 #
 # LVI_WID/LVI_SOCK are exported by lvi. Set LVI if `lvi` is not on PATH; set
 # LVI_PICKER to your finder (default: fzf; fzy, sk, etc. work too, and it may

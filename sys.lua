@@ -123,11 +123,26 @@ function M.isatty(fd) return C.isatty(fd) == 1 end
 
 -- Set an environment variable in this process, so spawned children (os.execute
 -- / io.popen) inherit it -- e.g. LVI_WID/LVI_SOCK so a picker can call back.
-function M.setenv(name, value) C.setenv(name, tostring(value), 1) end
+-- M.env keeps what was set, for the terminal helper: it is a long-lived child
+-- with startup's environment, so jobs.lua writes these into each script it runs.
+M.env = {}
+function M.setenv(name, value)
+  M.env[name] = tostring(value)
+  C.setenv(name, M.env[name], 1)
+end
 
 -- Ignore SIGPIPE so writing a reply to a client that already disconnected (e.g.
 -- a --detach/fire-and-forget client) returns an error instead of killing us.
 function M.ignore_sigpipe() C.signal(13, ffi.cast("lvi_sighandler", 1)) end -- SIGPIPE -> SIG_IGN
+
+-- Ignore SIGINT and SIGQUIT (2 and 3 everywhere), which a Ctrl-C or Ctrl-\\ at a
+-- child holding the terminal delivers to us too. Must be called from Lua: the
+-- luajit binary installs its own SIGINT handler at startup, so inheriting an
+-- ignored one is not enough.
+function M.ignore_interrupts()
+  C.signal(2, ffi.cast("lvi_sighandler", 1))
+  C.signal(3, ffi.cast("lvi_sighandler", 1))
+end
 
 -- Suspend this process (Ctrl-Z / job control). Execution resumes here on `fg`.
 -- SIGTSTP is the one number that diverges (Linux 20 vs BSD/macOS 18).
@@ -212,11 +227,9 @@ function M.listen(path, backlog)
   if fd < 0 then error("socket() failed for " .. path) end
   cloexec(fd)
   if C.bind(fd, addr, len) ~= 0 then C.close(fd); error("bind() failed for " .. path) end
-  -- Generous backlog: a tty shell-out (:!, :sh, a picker) freezes the poll
-  -- loop, and hook children keep connecting back meanwhile. Once the backlog
-  -- fills, further connect()s BLOCK (hanging even detached clients and
-  -- lvi -l's liveness probes), so cheap headroom here is what keeps a long
-  -- :sh session drivable. Observed live at the old backlog of 8.
+  -- Generous backlog: while lvi is stopped (Ctrl-Z) nothing accepts, and once
+  -- the backlog fills, further connect()s BLOCK, hanging even detached clients
+  -- and lvi -l's liveness probes. Observed live at the old backlog of 8.
   if C.listen(fd, backlog or 64) ~= 0 then C.close(fd); error("listen() failed for " .. path) end
   return fd
 end
@@ -316,6 +329,14 @@ function M.write(fd, s)
     off = off + w
   end
   return true
+end
+
+--- Open an existing file read-write, not inherited by children. nil on failure.
+function M.open_rw(p)
+  local fd = C.open(p, 2)
+  if fd < 0 then return nil end
+  C.fcntl(fd, F_SETFD, ffi.new("int", FD_CLOEXEC))
+  return fd
 end
 
 function M.close(fd) return C.close(fd) == 0 end

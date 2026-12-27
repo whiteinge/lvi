@@ -60,13 +60,12 @@
 # that stepping it with cycle annoys, `cycle` can skip other views' entries while
 # `pick` keeps showing everything -- without a migration.
 #
-# SPAWN DISCIPLINE. `push`/`get` are register backends, run inline (yank/put are
-# synchronous) with $LVI_* exported, so they only touch files -- no socket call
-# to deadlock. `cycle` is bound with `:bg` (detached, no alt-screen flash): it
+# SPAWN DISCIPLINE. `push`/`get` are register backends, run while the yank or
+# put waits for them, so they only touch files and stay quick. `cycle` is bound with `:bg` (detached, no alt-screen flash): it
 # writes the cursor file, THEN sends `u"~p` with --detach, so the write
 # happens-before the put and `get` reads the stepped cursor. `pick` needs the
 # picker's tty (`:silent !`), so its socket put is --detach too, landing when
-# lvi resumes.
+# the keyboard is free.
 #
 # FIDELITY. The `write` backend gets only text, not the linewise flag, so `get`
 # reads back like the clipboard: text with a trailing newline pastes linewise,

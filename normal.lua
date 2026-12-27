@@ -2234,7 +2234,7 @@ local function command(ed)
   -- half-consumed grammar: a socket command may safely inject keys or close an
   -- undo group here. Every other park (awaiting an operator's motion, insert
   -- mode, a prompt) is mid-command, and the driver defers socket keys until we
-  -- are back (editor.lua's flush_deferred).
+  -- are back (jobs.lua's await_keyboard).
   ed.at_boundary = true
   local k = first_key(ed)                    -- parks here; prior message stays visible
   ed.at_boundary = false

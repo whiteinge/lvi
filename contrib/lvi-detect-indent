@@ -22,7 +22,7 @@
 #
 # FILE defaults to $LVI_FILE; `-` reads stdin. It reads the file on DISK, not the
 # live buffer: indentation is a property of the saved file, and a disk read needs
-# no socket (so no deadlock on the pre-loop bufenter, and an unsaved or brand-new
+# no socket (so it costs nothing on every bufenter, and an unsaved or brand-new
 # buffer simply reads as inconclusive, leaving the caller's default to stand).
 #
 # Used by lvi-ftype; also runnable by hand: `lvi-detect-indent foo.py`.

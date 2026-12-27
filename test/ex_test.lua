@@ -608,23 +608,47 @@ describe("ex.dispatch", function()
     end)
   end)
 
-  describe("wbuf", function()
-    it("snapshots to the scratch path without touching file/modified", function()
-      local ed = ed_with("x\ny\n")
-      ed.buffer_scratch = os.tmpname()
-      ed.buf:set(1, "EDITED")                        -- make it modified
-      local _, s = ex.dispatch(ed, "wbuf")
-      expect(s).to.equal("ok")
-      local f = io.open(ed.buffer_scratch, "rb"); local body = f:read("*a"); f:close()
-      expect(body).to.equal("EDITED\ny\n")           -- live, unsaved content
-      expect(ed.buf.path).to_not.exist()             -- not repointed, unlike :w FILE
-      expect(ed.buf.modified).to.be(true)            -- still dirty; :wbuf is not a save
-      os.remove(ed.buffer_scratch)
+  describe("run", function()
+    it("returns the command's output", function()
+      local p, s = ex.dispatch(ed_with("a"), "run printf 'x\\ny\\n'")
+      expect(s).to.equal("ok"); expect(p).to.equal("x\ny")
     end)
-    it("errors when no scratch path is set", function()
-      local ed = ed_with("a")                        -- no ed.buffer_scratch
-      local _, s = ex.dispatch(ed, "wbuf")
-      expect(s).to.equal("err")
+    it("fails with the first line of stderr", function()
+      local p, s = ex.dispatch(ed_with("a"), "run echo oops >&2; echo more >&2; exit 3")
+      expect(s).to.equal("err"); expect(p).to.equal("run: oops")
+    end)
+    it("needs a command", function()
+      local _, s = ex.dispatch(ed_with("a"), "run"); expect(s).to.equal("err")
+    end)
+  end)
+
+  describe("ifrev", function()
+    it("runs the command only while the buffer is at that revision", function()
+      local ed = ed_with("a\nb\n")
+      local rev = ed.buf.id .. "." .. ed.buf.rev
+      local _, s = ex.dispatch(ed, "ifrev " .. rev .. " 1d")
+      expect(s).to.equal("ok"); expect(ed.buf:line(1)).to.equal("b")
+      local p, s2 = ex.dispatch(ed, "ifrev " .. rev .. " 1d")   -- now stale
+      expect(s2).to.equal("err"); expect(p).to.equal("buffer changed")
+      expect(ed.buf:line(1)).to.equal("b")
+    end)
+  end)
+
+  -- What a command from the socket has to wait for (jobs.lua).
+  describe("kind", function()
+    it("sorts commands by what they must wait for", function()
+      local ed = ed_with("a\nb\n")
+      local want = {
+        ["%p"] = "live", ["1,2p"] = "live", ls = "live", ["hl g 1:1-2"] = "live",
+        ["!make"] = "live", ["run make"] = "live", ["silent !fzf"] = "live",
+        path = "live", map = "live", pos = "live",
+        q = "quit", ["q!"] = "quit", wq = "quit", cq = "quit", ["ifrev 1.1 q"] = "quit",
+      }
+      for line, k in pairs(want) do expect(line .. "=" .. tostring(ex.kind(ed, line))).to.equal(line .. "=" .. k) end
+      for _, line in ipairs({ "1d", "%!sort", "s/a/b/", "3", "pos 2 1", "map x y", "f new",
+                              "e x", "b 2", "u", "normal x", "ifrev 1.1 1d", "silent r !fzf" }) do
+        expect(line .. "=" .. tostring(ex.kind(ed, line))).to.equal(line .. "=nil")
+      end
     end)
   end)
 
