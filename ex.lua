@@ -401,11 +401,12 @@ end
 -- ed._silent hands the child the real terminal so fzy/fzf can draw while we still
 -- capture its selection, and then stderr is its UI and is not returned.
 --
--- `free` says the output is not going into the buffer, so other sources may edit
--- while it runs (see jobs.lua).
-local function run_capture(ed, cmd, free, env)
+-- `o` is ed.exec's options (see jobs.lua).
+local function run_capture(ed, cmd, o)
+  o = o or {}
   local interactive = ed._silent and ed.with_tty and true
-  local code, out, err = ed.exec(cmd, { free = free, env = env, tty = interactive, capture = interactive })
+  o.tty, o.capture = interactive, interactive
+  local code, out, err = ed.exec(cmd, o)
   return out, code, err
 end
 
@@ -506,30 +507,27 @@ end
 -- Run a shell command. On a tty (ed.shell present) it runs interactively with
 -- the real terminal; otherwise (socket/headless) its stdout is captured and
 -- returned as the payload. ed._silent suppresses the interactive "Press ENTER".
-local function do_shell(ed, cmd)
+-- `input` is text for its stdin.
+local function do_shell(ed, cmd, input)
   if cmd == "" then return "no command", "err" end
   if ed.shell then                                    -- interactive on a tty
-    local code, why = ed.shell(cmd, not ed._silent)
+    local code, why = ed.shell(cmd, not ed._silent, input)
     if why and why ~= "" then return why, "err" end
     if code ~= 0 then return ("shell failed: exit %d"):format(code), "err" end
     return "", "ok"
   end
-  local out, code, err = run_capture(ed, cmd, true)   -- socket/headless: capture
+  local out, code, err = run_capture(ed, cmd, { free = true, input = input })   -- socket/headless: capture
   if code ~= 0 then return ("!" .. cmd .. ": " .. fail_reason(err, code)), "err" end
   return out, "ok"
 end
 
--- Filter lines a..b through cmd (input via a temp file to avoid a bidirectional-
--- pipe deadlock), replacing them with its stdout. One splice = one undo.
+-- Filter lines a..b through cmd, replacing them with its stdout. One splice = one
+-- undo.
 local function do_filter(ed, a, b, cmd)
   if cmd == "" then return "no command", "err" end
   local from, to = line_range(ed, a, b)
-  local tmp = vpath.tmp()                       -- carries buffer text: keep it private
-  local f = io.open(tmp, "wb")
-  f:write(table.concat(ed.buf:get(from, to), "\n"), "\n")
-  f:close()
-  local out, code, err = run_capture(ed, cmd .. " < " .. tmp)
-  os.remove(tmp)
+  local text = table.concat(ed.buf:get(from, to), "\n") .. "\n"
+  local out, code, err = run_capture(ed, cmd, { input = text })
   if code ~= 0 then return "filter failed: " .. fail_reason(err, code) .. " (unchanged)", "err" end
   local lines = {}
   if out ~= "" then
@@ -543,26 +541,18 @@ end
 
 -- :[range]w !cmd -- the range's text on a command's stdin (POSIX's write-to-a-
 -- command form). do_filter's sibling minus the splice: here the buffer is the
--- INPUT and nothing comes back into it. Same temp-file hand-off for the same
--- reason (a bidirectional pipe would deadlock), and the same tty rules as :! --
--- on a terminal the command owns the screen, so `w !sudo tee -- "$LVI_FILE"`
--- can prompt for a password; over the socket its stdout is the reply. The
--- redirect wraps cmd in a subshell so the input reaches the whole pipeline,
--- not just the last stage of a `cmd1 && cmd2`.
+-- INPUT and nothing comes back into it. The tty rules are :!'s -- on a terminal
+-- the command owns the screen, so `w !sudo tee -- "$LVI_FILE"` can prompt for a
+-- password; over the socket its stdout is the reply.
 local function do_write_cmd(ed, from, to, cmd)
   if cmd == "" then return "no command", "err" end
-  local tmp = vpath.tmp()                       -- carries buffer text: keep it private
-  local ok, werr = write_text(tmp, ed.buf:text(from, to))
-  if not ok then os.remove(tmp); return "write failed: " .. werr, "err" end
-  local payload, status = do_shell(ed, ("(%s) < %s"):format(cmd, tmp))
-  os.remove(tmp)
-  return payload, status
+  return do_shell(ed, cmd, ed.buf:text(from, to))
 end
 
 -- Delegate a command lvi does not implement itself to the system ex (the whole
 -- of vi's line-editing -- :s, :g, :m, :t, :j, full addressing -- for free, using
--- whatever ex is installed). Mechanism: the do_filter pattern over the WHOLE
--- buffer -- write it to a temp file, drive `ex -s` with a script, read it back.
+-- whatever ex is installed). Mechanism: write the whole buffer to a temp file,
+-- drive `ex -s` with a script, read it back.
 --
 -- The script is a PREAMBLE that mirrors lvi's state into ex, then the user's
 -- command verbatim (so ex parses its own addresses), then wq!: we recreate each
@@ -1369,7 +1359,7 @@ end
 -- as it does for :bg.
 def("run", function(ed, c)
   if c.args == "" then return "no command", "err" end
-  local out, code, err = run_capture(ed, c.args, true, range_env(ed, c))
+  local out, code, err = run_capture(ed, c.args, { free = true, env = range_env(ed, c) })
   if code ~= 0 then return "run: " .. fail_reason(err, code), "err" end
   return (out:gsub("\n$", "")), "ok"
 end, "live")

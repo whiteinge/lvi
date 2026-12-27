@@ -701,12 +701,7 @@ function M.run(opts)
   -- to a no-op put / a discarded yank, never a broken command (the same spirit as
   -- the `ex -s` delegation).
   ed.reg_write = function(cmd, text)
-    local tmp = path.tmp()                          -- register text: keep it private
-    local f = io.open(tmp, "wb")
-    if not f then return end
-    f:write(text); f:close()
-    ed.exec(cmd, { stdin = tmp })
-    os.remove(tmp)
+    ed.exec(cmd, { input = text })
   end
   ed.reg_read = function(cmd)
     local _, out = ed.exec(cmd)
@@ -861,9 +856,9 @@ function M.run(opts)
     -- Run an external command interactively; returns its exit code, and a reason
     -- if it was not run at all. `prompt` true adds "Press ENTER" (to read line
     -- output, with the code on failure); false = seamless resume (:silent, for
-    -- full-screen programs).
-    ed.shell = function(cmd, prompt)
-      local code, _, why = ed.exec(cmd, { tty = true, prompt = prompt, free = true })
+    -- full-screen programs). `input`, if any, is its stdin instead of the terminal.
+    ed.shell = function(cmd, prompt, input)
+      local code, _, why = ed.exec(cmd, { tty = true, prompt = prompt, free = true, input = input })
       return code, why
     end
     -- Ctrl-Z: suspend to the shell (reusing the tty dance); execution continues
@@ -880,20 +875,14 @@ function M.run(opts)
     -- alone (which is why LVI_COMPL_KIND carries no direction -- see normal.lua's
     -- complete).
     ed.complete_run = function(cmd, token, left, dir, kind)
-      local tmp = path.tmp()                          -- all buffers' text: keep it private
-      local f = io.open(tmp, "wb")
-      if f then
-        f:write(ed.buf:text())                          -- current buffer first
-        for i = 1, #ed.buffers do
-          if i ~= ed.bufidx then f:write(ed.buffers[i].buf:text()) end
-        end
-        f:close()
+      local text = { ed.buf:text() }                    -- current buffer first
+      for i = 1, #ed.buffers do
+        if i ~= ed.bufidx then text[#text + 1] = ed.buffers[i].buf:text() end
       end
-      local _, sel = ed.exec(("(%s) <%s"):format(cmd, sys.shq(tmp)), {
-        tty = true, capture = true, keep = true,
+      local _, sel = ed.exec(cmd, {
+        tty = true, capture = true, keep = true, input = table.concat(text),
         env = { LVI_COMPL_TOKEN = token or "", LVI_COMPL_LINE = left or "",
                 LVI_COMPL_DIR = dir or "", LVI_COMPL_KIND = kind or "" } })
-      os.remove(tmp)
       ed.force_clear = true                             -- repaint over the picker
       return (sel or ""):match("^[^\r\n]*")             -- first line only (a line has no \n)
     end

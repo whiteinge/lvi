@@ -66,21 +66,44 @@ local function script(cmd, env)
   return p
 end
 
+-- Put a child's input in a private temp file: a pipe could deadlock, each side
+-- blocked on writing. Returns its path, or nil and why, since a filter fed half
+-- the text would have its answer replace all of it.
+local function feed(text)
+  local p = path.tmp()
+  local f, err = io.open(p, "wb")
+  local ok = f
+  if f then
+    ok, err = f:write(text)
+    local closed, cerr = f:close()
+    if ok and not closed then ok, err = nil, cerr end
+  end
+  if ok then return p end
+  os.remove(p)
+  return nil, "cannot write the command's input: " .. tostring(err)
+end
+
 -- Run cmd and wait for it on the spot: ed.exec for an ed with no poll loop. In
 -- practice that is only the tests, since a view attaches before anything can run a
 -- command. Returns code, stdout, stderr.
 function M.exec_here(ed, cmd, o)
   o = o or {}
   if ed.export_context then ed.export_context() end
+  local inf, why
+  if o.input then
+    inf, why = feed(o.input)
+    if not inf then return 1, "", why end
+  end
   local sf, codef, errf = script(cmd), path.tmp(), path.tmp()
   set_env(o.env)
   local p = io.popen(("sh %s <%s 2>%s; echo $? >%s"):format(
-    sys.shq(sf), sys.shq(o.stdin or "/dev/null"), sys.shq(errf), sys.shq(codef)), "r")
+    sys.shq(sf), sys.shq(inf or "/dev/null"), sys.shq(errf), sys.shq(codef)), "r")
   local out = p and p:read("*a") or ""
   if p then p:close() end
   clear_env(o.env)
   local code, err = tonumber(slurp(codef):match("%d+")) or 1, slurp(errf)
   os.remove(sf); os.remove(codef); os.remove(errf)
+  if inf then os.remove(inf) end
   return code, out, err
 end
 
@@ -269,7 +292,7 @@ function M.attach(ed)
   --            meanwhile. Holding the buffer is the default: forgetting `free`
   --            costs a wait, forgetting the reverse would cost text.
   --   env      extra $LVI_* values, for this child only
-  --   stdin    file to read (default /dev/null)
+  --   input    text for its stdin (default: none, or the terminal with tty)
   --   tty      it needs the terminal; stderr is then the terminal, not returned
   --   capture  with tty: still take its stdout (a picker's choice)
   --   prompt   with tty: hold the screen for Press-ENTER
@@ -291,6 +314,11 @@ function M.attach(ed)
       end
     end
 
+    local inf, why
+    if o.input then
+      inf, why = feed(o.input)
+      if not inf then return 1, "", why end
+    end
     -- Stamp $LVI_FILE and the rest here, after any wait: a hook that fired
     -- meanwhile has left its own values behind.
     if ed.export_context then ed.export_context() end
@@ -306,12 +334,18 @@ function M.attach(ed)
     local outf, errf = path.tmp(), path.tmp()
     sys.setenv("LVI_BUSY", j.token); set_env(o.env)
     local sf = script(cmd, o.tty)            -- the helper has startup's environment
+    local inner
+    if o.tty and (inf or o.capture) then     -- the helper gives it the terminal; redirect inside
+      inner = sf
+      sf = script(("sh %s%s%s"):format(sys.shq(inner),
+        inf and " <" .. sys.shq(inf) or "", o.capture and " >" .. sys.shq(outf) or ""))
+    end
     local function run()
       if o.tty then
         sys.write(req_fd, ("%d %s\n"):format(j.id, sf))
       else
         os.execute(("( sh %s <%s >%s 2>%s; echo %d $? >%s ) & echo $! >%s"):format(
-          sys.shq(sf), sys.shq(o.stdin or "/dev/null"), sys.shq(outf), sys.shq(errf),
+          sys.shq(sf), sys.shq(inf or "/dev/null"), sys.shq(outf), sys.shq(errf),
           j.id, sys.shq(donef), sys.shq(j.pidf)))
       end
       sys.setenv("LVI_BUSY", ""); clear_env(o.env)
@@ -320,10 +354,7 @@ function M.attach(ed)
 
     if o.tty then
       if o.capture then
-        local inner = sf
-        sf = script(("sh %s >%s"):format(sys.shq(inner), sys.shq(outf)))
         ed.with_tty(run, o.keep)
-        os.remove(inner)
       else
         ed.with_tty(function()
           run()
@@ -343,6 +374,8 @@ function M.attach(ed)
 
     local out, err = slurp(outf), slurp(errf)
     for _, p in ipairs({ sf, outf, errf, j.pidf }) do os.remove(p) end
+    if inner then os.remove(inner) end
+    if inf then os.remove(inf) end
     ed.settle()
     if j.cancelled then return (j.code ~= 0) and j.code or 1, out, "cancelled" end
     return j.code, out, err

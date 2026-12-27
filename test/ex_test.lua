@@ -1299,6 +1299,11 @@ describe("ex.dispatch", function()
       expect(ok).to.be(false)                           -- error still propagates
       expect(ed._silent).to_not.exist()                 -- ...but the flag is clear
     end)
+    it("feeds a filter's input to the start of a pipeline", function()
+      local ed = ed_with("b\na\nb")
+      ex.dispatch(ed, "%!sort | uniq")
+      expect(ed.buf:get()).to.equal({ "a", "b" })
+    end)
     it("a failed filter preserves the buffer and reports the exit code", function()
       local ed = ed_with("keep\nthis\ntext")
       local _, s = ex.dispatch(ed, "%!false")           -- false exits 1
