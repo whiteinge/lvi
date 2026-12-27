@@ -413,10 +413,10 @@ describe("contrib", function()
     end
     local GC = pwd .. "/contrib/lvi-gitchanges"
 
-    it("lvi-fold --worker pushes one atomic foldset", function()
+    it("lvi-fold pushes one atomic foldset", function()
       local d = stub({ buffer = "a {{{\nb\nc }}}\nd\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1" },
-        "contrib/lvi-fold --worker marker")
+        "contrib/lvi-fold marker")
       expect(read(d .. "/log")).to.equal("%p\nfoldset 1,3\n")
       cleanup(d)
     end)
@@ -773,7 +773,7 @@ cat >> '%s/sent'
                     LVI_FILE = "doc.txt", LVI_LINE = "1", LVI_COL = "1",
                     LVI_SPELL_CMD = fakespell(d),
                     PATH = pwd .. "/contrib:" .. os.getenv("PATH") }
-      run(env, "contrib/lvi-spell --worker")
+      run(env, "contrib/lvi-spell scan")
       expect(read(d .. "/sock.lists/spellbad")).to.equal(
         "doc.txt:1.11-14: brwn\ndoc.txt:2.1-5: jumpd\n")
       expect(read(d .. "/sock.lists/spellbad.paint")).to.equal("extent\n")
@@ -796,7 +796,7 @@ cat >> '%s/sent'
                     LVI_FILE = "doc.txt", LVI_LINE = "1", LVI_COL = "1",
                     LVI_SPELL_CMD = fakespell(d),
                     PATH = pwd .. "/contrib:" .. os.getenv("PATH") }
-      run(env, "contrib/lvi-spell --worker")
+      run(env, "contrib/lvi-spell scan")
       write(d .. "/log", "")
       run(env, "contrib/lvi-spell off")
       local log = read(d .. "/log")
@@ -1006,10 +1006,10 @@ cat >> '%s/sent'
       cleanup(d)
     end)
 
-    it("lvi-search --worker reports no-match via msge and clears the paint", function()
+    it("lvi-search reports no-match via msge and clears the paint", function()
       local d = stub({ buffer = "haystack\n", path = "x.txt\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_FILE = "x.txt" },
-        "contrib/lvi-search --worker -- zzz")
+        "contrib/lvi-search -- zzz")
       expect(read(d .. "/log")).to.equal(
         "%p\nhl search\nhl search-cur\nstatus search\nmsge /zzz/ no match\n")
       cleanup(d)
@@ -1023,7 +1023,7 @@ cat >> '%s/sent'
       local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
                     LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1",
                     PATH = pwd .. "/contrib:" .. os.getenv("PATH") }
-      run(env, "contrib/lvi-search --worker -- foo")
+      run(env, "contrib/lvi-search -- foo")
       expect(read(d .. "/sock.lists/search")).to.equal(
         "x.txt:1.5-7: aaa foo(bar) foo\nx.txt:1.14-16: aaa foo(bar) foo\n")
       -- the match is what you are looking at, so it lights in place rather
@@ -1047,7 +1047,7 @@ cat >> '%s/sent'
         run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
               LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1",
               PATH = pwd .. "/contrib:" .. os.getenv("PATH") },
-          ("contrib/lvi-search --worker -- '%s'"):format(c[1]))
+          ("contrib/lvi-search -- '%s'"):format(c[1]))
         expect(read(d .. "/sock.lists/search")).to.equal(c[3])
         cleanup(d)
       end
@@ -1060,7 +1060,7 @@ cat >> '%s/sent'
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1",
             PATH = pwd .. "/contrib:" .. os.getenv("PATH") },
-        "contrib/lvi-search --worker -- 'x*'")
+        "contrib/lvi-search -- 'x*'")
       expect(read(d .. "/sock.lists/search")).to.equal(
         "x.txt:1.1: ab\nx.txt:1.2: ab\nx.txt:1.3: ab\n")
       cleanup(d)
@@ -1072,7 +1072,7 @@ cat >> '%s/sent'
       local d = stub({ buffer = "bi\1nary foo\nplain foo\n", path = "x.txt\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1" },
-        "contrib/lvi-search --worker -- foo")
+        "contrib/lvi-search -- foo")
       expect(read(d .. "/sock.lists/search")).to.equal(
         "x.txt:1:bi\1nary foo\nx.txt:2:plain foo\n")
       cleanup(d)
@@ -1081,7 +1081,7 @@ cat >> '%s/sent'
     it("lvi-search names a bad BRE without reading the buffer", function()
       local d = stub({ buffer = "haystack\n", path = "x.txt\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_FILE = "x.txt" },
-        [[contrib/lvi-search --worker -- 'a\{2']])
+        [[contrib/lvi-search -- 'a\{2']])
       local log = read(d .. "/log")
       expect(log:find("msge bad pattern /a")).to.exist()
       expect(log:find("%%p")).to_not.exist()      -- caught before the buffer is read
@@ -1093,7 +1093,7 @@ cat >> '%s/sent'
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1",
             PATH = pwd .. "/contrib:" .. os.getenv("PATH") },
-        "contrib/lvi-search --worker -i -- FOO")
+        "contrib/lvi-search -i -- FOO")
       expect(read(d .. "/sock.lists/search")).to.equal(
         "x.txt:1.1-3: Foo and foo\nx.txt:1.9-11: Foo and foo\n")
       cleanup(d)
@@ -1105,16 +1105,16 @@ cat >> '%s/sent'
     it("lvi-search --word keeps whole words only", function()
       local d = stub({ buffer = "foo food\n", path = "x.txt\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
-            LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1",
+            LVI_CWORD = "foo", LVI_FILE = "x.txt", LVI_LINE = "1", LVI_COL = "1",
             PATH = pwd .. "/contrib:" .. os.getenv("PATH") },
-        "contrib/lvi-search --worker --word -- foo")
+        "contrib/lvi-search --word")
       expect(read(d .. "/sock.lists/search")).to.equal("x.txt:1.1-3: foo food\n")
       cleanup(d)
     end)
 
-    -- The store is written before the worker forks, so a `d/` pressed the
-    -- instant `*` returns cannot race it. LVI=true keeps the forked worker inert.
-    it("lvi-search --word stores $LVI_CWORD before backgrounding", function()
+    -- The store is written before the buffer is read, so it is there even when
+    -- the view never answers. LVI=true answers nothing.
+    it("lvi-search --word stores $LVI_CWORD before reading the buffer", function()
       local d = stub({ buffer = "foo\n", path = "x.txt\n" })
       run({ LVI = "true", STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_CWORD = "foo", LVI_FILE = "x.txt" }, "contrib/lvi-search --word")
@@ -1123,7 +1123,7 @@ cat >> '%s/sent'
     end)
 
     -- lvi-match: the state file is the documented interface, so the matcher tests
-    -- write it and run --worker directly. That keeps the paint deterministic --
+    -- write it and run `scan` directly. That keeps the paint deterministic --
     -- `add` backgrounds its own scan, which would race the log.
     local function matchstate(d, lines) write(d .. "/sock.match", lines) end
     local TAB = "\t"
@@ -1140,7 +1140,7 @@ cat >> '%s/sent'
                            { "y$", "hl g 2:9-9" } }) do
         write(d .. "/log", "")
         matchstate(d, "1" .. TAB .. "g" .. TAB .. "-" .. TAB .. c[1] .. "\n")
-        run(env, "contrib/lvi-match --worker")
+        run(env, "contrib/lvi-match scan")
         expect(read(d .. "/log"):find(c[2], 1, true)).to.exist()
       end
       cleanup(d)
@@ -1150,15 +1150,15 @@ cat >> '%s/sent'
       local d = stub({ buffer = "Foo food foo\nxx\n", path = "x.txt\n" })
       local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock" }
       matchstate(d, "1" .. TAB .. "g" .. TAB .. "i" .. TAB .. "FOO\n")
-      run(env, "contrib/lvi-match --worker")
+      run(env, "contrib/lvi-match scan")
       expect(read(d .. "/log"):find("hl g 1:1-3 1:5-7 1:10-12", 1, true)).to.exist()
       write(d .. "/log", "")
       matchstate(d, "1" .. TAB .. "g" .. TAB .. "w" .. TAB .. "foo\n")
-      run(env, "contrib/lvi-match --worker")
+      run(env, "contrib/lvi-match scan")
       expect(read(d .. "/log"):find("hl g 1:10-12\n", 1, true)).to.exist()  -- not "food"
       write(d .. "/log", "")
       matchstate(d, "1" .. TAB .. "g" .. TAB .. "-" .. TAB .. "z*\n")
-      run(env, "contrib/lvi-match --worker")
+      run(env, "contrib/lvi-match scan")
       expect(read(d .. "/log"):find("hl g\n", 1, true)).to.exist()          -- empty: clears
       cleanup(d)
     end)
@@ -1172,7 +1172,7 @@ cat >> '%s/sent'
       matchstate(d, "1" .. TAB .. "g" .. TAB .. "-" .. TAB .. "foo\n"
                .. "2" .. TAB .. "g" .. TAB .. "-" .. TAB .. "bar\n"
                .. "3" .. TAB .. "other" .. TAB .. "-" .. TAB .. "nope\n")
-      run(env, "contrib/lvi-match --worker")
+      run(env, "contrib/lvi-match scan")
       local log = read(d .. "/log")
       expect(log:find("hl g 1:1-3 1:5-7", 1, true)).to.exist()
       expect(log:find("hl other\n", 1, true)).to.exist()
@@ -1190,7 +1190,7 @@ cat >> '%s/sent'
       matchstate(d, "1" .. TAB .. "g" .. TAB .. "i" .. TAB .. "FOO\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             PATH = d .. ":" .. os.getenv("PATH") },
-        "contrib/lvi-match --worker")
+        "contrib/lvi-match scan")
       expect(read(d .. "/log"):find("hl g 1:1-3 1:9-11", 1, true)).to.exist()
       cleanup(d)
     end)
@@ -1229,7 +1229,7 @@ cat >> '%s/sent'
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "/cur/x.zz", LVI_LINE = "1", LVI_COL = "1",
             LVI_LINT_BACKEND = "fake", PATH = bin },
-        bin .. "/lvi-lint --worker")
+        bin .. "/lvi-lint")
       local marks = read(d .. "/sock.lists/lint.marks")
       expect(marks:find("/cur/x%.zz:2\tE\tLintError")).to.exist()   -- E beat W
       expect(marks:find("/cur/x%.zz:2\tW")).to_not.exist()
@@ -1255,7 +1255,7 @@ cat >> '%s/sent'
         run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
               LVI_FILE = "/cur/x.zz", LVI_LINE = "1", LVI_COL = "1",
               LVI_LINT_BACKEND = "fake", PATH = bin },
-          bin .. "/lvi-lint --worker " .. flags)
+          bin .. "/lvi-lint " .. flags)
         local log = read(d .. "/log")
         local res = { jumped = log:find("pos ") ~= nil,
                       focused = read(d .. "/sock.focus") ~= "" }
@@ -1272,32 +1272,32 @@ cat >> '%s/sent'
       cleanup(bin)
     end)
 
-    it("lvi-lint --worker reports a missing backend, never a clean [0/0]", function()
+    it("lvi-lint reports a missing backend, never a clean [0/0]", function()
       local d = stub({ buffer = "x\n", path = "x.zz\n" })
       local _, ok = run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
                           LVI_LINT_BACKEND = "no-such-linter" },
-        "contrib/lvi-lint --worker")
+        "contrib/lvi-lint")
       expect(ok).to.equal(false)
       expect(read(d .. "/log"):find("msge lvi%-lint:")).to.exist()
       expect(read(d .. "/log"):find("%[0/0%]")).to_not.exist()
       cleanup(d)
     end)
 
-    it("lvi-lint --worker under a hook skips an unconfigured buffer in silence", function()
+    it("lvi-lint under a hook skips an unconfigured buffer in silence", function()
       local d = stub({ buffer = "x\n", path = "x.zz\n" })   -- no backend for .zz
       local _, ok = run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
                           LVI_EVENT = "change" },
-        "contrib/lvi-lint --worker")
+        "contrib/lvi-lint")
       expect(ok).to.equal(true)
       expect(read(d .. "/log")).to.equal("path\n")          -- looked, said nothing
       cleanup(d)
     end)
 
-    it("lvi-lint --worker under a hook posts broken-setup to the status segment", function()
+    it("lvi-lint under a hook posts broken-setup to the status segment", function()
       local d = stub({ buffer = "x\n", path = "x.zz\n" })
       local _, ok = run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
                           LVI_EVENT = "change", LVI_LINT_BACKEND = "no-such-linter" },
-        "contrib/lvi-lint --worker")
+        "contrib/lvi-lint")
       expect(ok).to.equal(false)
       expect(read(d .. "/log"):find("status lint %[lvi%-lint:")).to.exist()
       expect(read(d .. "/log"):find("msge")).to_not.exist()
@@ -1306,12 +1306,12 @@ cat >> '%s/sent'
 
     -- A bad LVI_LINT_COLS would reach lvi-list and `die` to a stderr that a :bg
     -- binding discards, so the list would just stop updating with no sign why.
-    it("lvi-lint --worker names a bad LVI_LINT_COLS on the status segment", function()
+    it("lvi-lint names a bad LVI_LINT_COLS on the status segment", function()
       local d = stub({ buffer = "x\n", path = "x.zz\n" })
       local _, ok = run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
                           LVI_EVENT = "change", LVI_LINT_BACKEND = "no-such-linter",
                           LVI_LINT_COLS = "furlongs" },
-        "contrib/lvi-lint --worker")
+        "contrib/lvi-lint")
       expect(ok).to.equal(false)
       expect(read(d .. "/log"):find("status lint %[lvi%-lint: LVI_LINT_COLS=")).to.exist()
       cleanup(d)
@@ -1333,13 +1333,13 @@ cat >> '%s/sent'
     -- lvi-mirror's env: LVI_WID names the view, LVI_SOCK puts the temp/state
     -- files in the stub dir, LVI_FILE skips the `path` round-trip. The stub
     -- serves per-view buffers (buffer.WID) so two views can diverge.
-    it("lvi-mirror --worker pushes a diff to the peer and records the push", function()
+    it("lvi-mirror pushes a diff to the peer and records the push", function()
       local d = stub({ ["buffer.w1"] = "a\nb\n", ["buffer.w2"] = "a\n" })
       write(d .. "/list", "w1\t" .. d .. "/sock\t/lvi-mirror-test/f\n"
                        .. "w2\t" .. d .. "/sock\t/lvi-mirror-test/f\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "/lvi-mirror-test/f" },
-        "contrib/lvi-mirror --worker")
+        "contrib/lvi-mirror")
       local log = read(d .. "/log")
       expect(log:find("r !sed %-n 1,2p")).to_not.exist()   -- no whole-buffer ship...
       expect(log:find("1 r !sed %-n 2,2p")).to.exist()     -- ...just the new line
@@ -1349,13 +1349,13 @@ cat >> '%s/sent'
       cleanup(d)
     end)
 
-    it("lvi-mirror --worker replaces a whole-buffer change read-first (no phantom line)", function()
+    it("lvi-mirror replaces a whole-buffer change read-first (no phantom line)", function()
       local d = stub({ ["buffer.w1"] = "NEW\n", ["buffer.w2"] = "OLD\n" })
       write(d .. "/list", "w1\t" .. d .. "/sock\t/lvi-mirror-test/f\n"
                        .. "w2\t" .. d .. "/sock\t/lvi-mirror-test/f\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "/lvi-mirror-test/f" },
-        "contrib/lvi-mirror --worker")
+        "contrib/lvi-mirror")
       -- Read the new line in ABOVE, then delete the old at its shifted
       -- address -- delete-first would empty the buffer and the >=1-line clamp
       -- would leave a phantom blank the read does not replace.
@@ -1363,18 +1363,18 @@ cat >> '%s/sent'
       cleanup(d)
     end)
 
-    it("lvi-mirror --worker suppresses a dirty echo before reading any peer", function()
+    it("lvi-mirror suppresses a dirty echo before reading any peer", function()
       local d = stub({ ["buffer.w1"] = "a\nb\n" })
       local sum = io.popen("cksum < '" .. d .. "/buffer.w1'"):read("*l")
       write(d .. "/lvi-mirror.pushed.w1", sum .. "\n")     -- this content WAS a push
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "/lvi-mirror-test/f" },
-        "contrib/lvi-mirror --worker")
+        "contrib/lvi-mirror")
       expect(read(d .. "/log")).to.equal("%p\nset modified?\n")
       cleanup(d)
     end)
 
-    it("lvi-mirror --worker: a clean echo flag-syncs in-step peers, pushes nothing", function()
+    it("lvi-mirror: a clean echo flag-syncs in-step peers, pushes nothing", function()
       local d = stub({ ["buffer.w1"] = "a\nb\n", ["buffer.w2"] = "a\nb\n",
                        ["buffer.w3"] = "a\nTYPED AHEAD\n", modified = "nomodified\n" })
       local sum = io.popen("cksum < '" .. d .. "/buffer.w1'"):read("*l")
@@ -1384,7 +1384,7 @@ cat >> '%s/sent'
                        .. "w3\t" .. d .. "/sock\t/lvi-mirror-test/f\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock",
             LVI_FILE = "/lvi-mirror-test/f" },
-        "contrib/lvi-mirror --worker")
+        "contrib/lvi-mirror")
       local log = read(d .. "/log")
       expect(log:find("set nomodified")).to.exist()        -- w2 (in step) got the flag
       expect(log:find("sed")).to_not.exist()               -- w3 (diverged) got NOTHING
@@ -1971,13 +1971,13 @@ cat >> '%s/sent'
 
     -- The shipped commit rule: two limits on the subject, each tier stopping
     -- where the next begins, and the body left alone (no catch-all item).
-    it("lvi-hl-col --worker tiers one line and leaves the rest unmarked", function()
+    it("lvi-hl-col tiers one line and leaves the rest unmarked", function()
       local d = stub({ buffer =
         "a subject line of thirty-nine characters\nx\na body line of exactly thirty-one\n" })
       write(d .. "/sock.hlcol", "")                      -- overlay on
       write(d .. "/sock.hlcol.rule", "1:20:subjectlong 1:30:subjecterror\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock" },
-        "contrib/lvi-hl-col --worker")
+        "contrib/lvi-hl-col scan")
       local log = read(d .. "/log")
       expect(log:find("\nhl subjectlong 1:21%-30\n")).to.exist()   -- clipped at the
       expect(log:find("\nhl subjecterror 1:31%-40\n")).to.exist()  -- next tier
@@ -1987,13 +1987,13 @@ cat >> '%s/sent'
 
     -- A `*` item is the "everything else" arm: it must not double up on a line a
     -- line-specific item already claimed.
-    it("lvi-hl-col --worker lets the catch-all cover only unclaimed lines", function()
+    it("lvi-hl-col lets the catch-all cover only unclaimed lines", function()
       local d = stub({ buffer = "a subject line of thirty-nine characters\n"
         .. "x\na body line of exactly thirty-one\n" })
       write(d .. "/sock.hlcol", "")
       write(d .. "/sock.hlcol.rule", "1:20:subjectlong 30\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock" },
-        "contrib/lvi-hl-col --worker")
+        "contrib/lvi-hl-col scan")
       local log = read(d .. "/log")
       expect(log:find("\nhl subjectlong 1:21%-40\n")).to.exist()   -- to end of line
       expect(log:find("\nhl overlong 3:31%-33\n")).to.exist()      -- the body only
@@ -2003,12 +2003,12 @@ cat >> '%s/sent'
 
     -- A typo must say so: an unchecked column reads `seventytwo` as 0 and marks
     -- every line whole. The repeating-condition channel is the status segment.
-    it("lvi-hl-col --worker names a bad rule item instead of painting nonsense", function()
+    it("lvi-hl-col names a bad rule item instead of painting nonsense", function()
       local d = stub({ buffer = "a line of exactly thirty-three ..\n" })
       write(d .. "/sock.hlcol", "")
       write(d .. "/sock.hlcol.rule", "seventytwo 30\n")
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock" },
-        "contrib/lvi-hl-col --worker")
+        "contrib/lvi-hl-col scan")
       local log = read(d .. "/log")
       expect(log:find("status hlcol %[lvi%-hl%-col: bad rule item 'seventytwo'%]")).to.exist()
       expect(log:find("\nhl overlong 1:31%-33\n")).to.exist()      -- the good item still works
@@ -2051,13 +2051,13 @@ cat >> '%s/sent'
     -- scans are in flight (the projection's and the bufenter hook's), and one
     -- can paint the old rule's groups AFTER that clear. So every paint is total
     -- over the groups the last one used, whichever lands last.
-    it("lvi-hl-col --worker clears a group the previous paint used", function()
+    it("lvi-hl-col clears a group the previous paint used", function()
       local d = stub({ buffer = "a line of exactly thirty-three ..\n" })
       write(d .. "/sock.hlcol", "")
       write(d .. "/sock.hlcol.rule", "30\n")
       write(d .. "/sock.hlcol.painted", "overlong\nsubjectlong\n")   -- a commit buffer's
       run({ LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_SOCK = d .. "/sock" },
-        "contrib/lvi-hl-col --worker")
+        "contrib/lvi-hl-col scan")
       local log = read(d .. "/log")
       expect(log:find("\nhl overlong 1:31%-33\n")).to.exist()
       expect(log:find("\nhl subjectlong\n")).to.exist()              -- gone with the rule

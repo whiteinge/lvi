@@ -71,12 +71,8 @@
 #     map \hc :bg lvi-match clear<CR>                       " drop them all
 #     map \hl :!lvi-match list<CR>                          " what is marked
 #
-# SPAWN DISCIPLINES: every subcommand that re-paints self-backgrounds a
-# --worker, because reading the buffer needs lvi's event loop (the same reason
-# as lvi-highlight) and a `:silent !` binding has it frozen -- so any binding is
-# safe. Only the pattern PROMPT runs in the foreground, where `:!` handed us the
-# tty; bind that one `:silent !`, the rest `:bg` (no terminal handover, so no
-# alt-screen flash).
+# Bind it `:bg`: `:prompt` asks for the pattern, so nothing here needs the tty. (Run
+# from a shell with no pattern, it asks there.)
 #
 # The marks are view-wide, not per-buffer: switch buffers and the same patterns
 # paint the new one. Matches are byte columns, and the buffer is capped (a
@@ -91,8 +87,8 @@
 #
 # Config: LVI (client, default `lvi`), LVI_MATCH_STYLES (the default palette;
 # empty pushes none), LVI_MATCH_MAXBYTES (skip buffers larger than this, default
-# 262144), LVI_MATCH_MAXHITS (per-pattern paint cap, default 5000),
-# LVI_MATCH_DEBUG (file to capture worker stderr). Needs lvi-bre-locate on PATH.
+# 262144), LVI_MATCH_MAXHITS (per-pattern paint cap, default 5000).
+# Needs lvi-bre-locate on PATH.
 #
 # Spawn: bg
 
@@ -114,12 +110,9 @@ die() {
   exit 1
 }
 
-worker=; [ "${1:-}" = "--worker" ] && { worker=1; shift; }
-notify=; [ "${1:-}" = "--notify" ] && { notify=${2:-}; shift 2; }
 want_wid=; [ "${1:-}" = "-w" ] && { want_wid=${2:-}; shift 2; }
 sub=add; [ $# -gt 0 ] && { sub=$1; shift; }
 target=${want_wid:-${LVI_WID:-auto}}
-wflag=; [ -n "$want_wid" ] && wflag="-w $want_wid"
 
 # The socket path anchors our state files; resolve it the way lvi-list does.
 if [ -n "${LVI_SOCK:-}" ] && [ -z "$want_wid" ]; then
@@ -138,9 +131,11 @@ styled="$sock.match.styled"
 
 send() { "$LVI" -w "$target" --detach -- "$@"; }   # fire-and-forget (see header)
 
-# ---- worker: the actual scan (runs with lvi's loop live) ---------------------
-if [ -n "$worker" ]; then
-  [ -s "$state" ] || exit 0           # cleared while we were queued
+# ---- the scan ----------------------------------------------------------------
+# $1, if given, is the group just added, whose match count is worth reporting.
+match_scan() {
+  [ -s "$state" ] || return 0         # the gate that makes the hooks no-ops
+  notify=${1:-}
   tdir=${sock%/*}; [ -n "$tdir" ] && [ -d "$tdir" ] || tdir=${TMPDIR:-/tmp}
   buf=$(mktemp "$tdir/lvi-match.buf.XXXXXX")  || die "cannot make a temp file"
   hitsf=$(mktemp "$tdir/lvi-match.hits.XXXXXX") || die "cannot make a temp file"
@@ -220,17 +215,9 @@ EOF
   # No commands means awk itself failed (the state vanished under us, say) --
   # sending nothing beats sending an empty request.
   [ $# -gt 0 ] && "$LVI" -w "$target" -- "$@"
-  exit 0
-fi
-
-# ---- subcommands -------------------------------------------------------------
-# Detach the buffer-reading half; return at once so lvi's loop resumes and can
-# service the worker's socket traffic.
-match_scan() {
-  [ -s "$state" ] || return 0               # the gate that makes the hooks no-ops
-  ( "$0" --worker ${1:+--notify} ${1:+$1} $wflag >"${LVI_MATCH_DEBUG:-/dev/null}" 2>&1 & )
 }
 
+# ---- subcommands -------------------------------------------------------------
 # Clear every group we currently paint. Used before a del/clear edits the state:
 # a group that leaves the state is never named again, so the scan that follows
 # cannot clear it -- only this can.
@@ -291,7 +278,7 @@ match_add() {
   # BRE metacharacters only: escaping an ERE's would be actively wrong here,
   # since GNU BRE reads `\+` and `\?` as the operators `+` and `?` are not.
   [ -n "$fixed" ] && pat=$(printf '%s\n' "$pat" | sed 's/[][\\^$.*]/\\&/g')
-  # A bad BRE would paint nothing and say nothing from inside the worker, so
+  # A bad BRE would paint nothing and say nothing, so
   # reject it here, where there is someone to tell. `PATTERN /dev/null` is
   # lvi-bre-locate's validate-only call: it runs every check against no input.
   lvi-bre-locate -- "$pat" /dev/null 2>/dev/null

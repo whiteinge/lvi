@@ -49,13 +49,11 @@
 # rather than `spell`.
 # you want signs too.
 #
-# SPAWN DISCIPLINES: `scan` self-backgrounds a --worker (reading the buffer
-# needs lvi's event loop -- same reason as lvi-highlight), so any binding is
-# safe. `fix` never reads the buffer: it runs in the `:silent !` foreground
-# (the picker needs the tty), splices with fire-and-forget `normal` keys,
-# then `:fire`s change on the SAME connection -- ordered after the keys -- so
-# the hooks re-scan the post-edit buffer once lvi resumes (socket edits don't
-# arm hooks on their own). `add` edits nothing, so it re-scans directly.
+# `toggle`, `scan` and `add` need no terminal, so bind them `:bg`. `fix` opens a
+# picker, so bind it `:silent !`. It splices with detached `normal` keys, which
+# run once the keyboard is free, then `:fire`s change on the SAME connection --
+# ordered after the keys -- so the hooks re-scan the edited buffer (socket edits
+# don't arm hooks on their own). `add` edits nothing, so it re-scans directly.
 #
 # CAVEATS (v1): whole buffer only -- code wants comments/strings filtering this
 # doesn't have; toggle it on to sweep, off to silence. Extents are byte columns
@@ -65,8 +63,8 @@
 # Config: LVI (client, default `lvi`), LVI_SPELL_CMD (an ispell -a pipe
 # command, default `aspell -a`; `hunspell -a` speaks the same protocol -- add
 # a dictionary here, e.g. `aspell -a --lang=en_US`), LVI_SPELL_MAXBYTES (skip
-# buffers larger than this, default 262144), LVI_SPELL_DEBUG (file to capture
-# worker stderr), LVI_PICKER (fzf/fzy/sk, default fzf; may carry flags). Needs lvi-list on PATH.
+# buffers larger than this, default 262144),
+# LVI_PICKER (fzf/fzy/sk, default fzf; may carry flags). Needs lvi-list on PATH.
 #
 # Spawn: bg
 
@@ -85,7 +83,6 @@ die() {
   exit 1
 }
 
-worker=; [ "$1" = "--worker" ] && { worker=1; shift; }
 want_wid=; [ "$1" = "-w" ] && { want_wid=${2:-}; shift 2; }
 sub=${1:-toggle}
 target=${want_wid:-${LVI_WID:-auto}}
@@ -107,9 +104,9 @@ hooked="$sock.spell.hooked"
 
 send() { "$LVI" -w "$target" --detach -- "$@"; }   # fire-and-forget (see header)
 
-# ---- worker: the actual scan (runs with lvi's loop live) ---------------------
-if [ -n "$worker" ]; then
-  [ -f "$flag" ] || exit 0            # toggled off while we were queued
+# ---- the scan ----------------------------------------------------------------
+spell_scan() {
+  [ -f "$flag" ] || exit 0            # the gate that makes the hooks no-ops
   text=$("$LVI" -w "$target" -- '%p') || die "cannot read view $target"
   nbytes=$(printf '%s' "$text" | wc -c)
   if [ "$nbytes" -gt "$MAXBYTES" ]; then
@@ -148,15 +145,9 @@ if [ -n "$worker" ]; then
   printf '%s\n' "$found" \
     | LC_ALL=C awk -v f="$fname" 'NF { print f ":" $1 "." $2 "-" ($2 + length($3) - 1) ": " $3 }' \
     | lvi-list $wflag put spellbad --at-cursor --cols=byte --paint=extent
-  exit 0
-fi
-
-# ---- subcommands -------------------------------------------------------------
-spell_scan() {
-  [ -f "$flag" ] || exit 0                  # the gate that makes the hooks no-ops
-  ( "$0" --worker $wflag >"${LVI_SPELL_DEBUG:-/dev/null}" 2>&1 & )
 }
 
+# ---- subcommands -------------------------------------------------------------
 spell_on() {
   : > "$flag"
   if [ ! -f "$hooked" ]; then               # once per view; the hooks then stay

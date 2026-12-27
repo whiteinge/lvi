@@ -93,16 +93,14 @@
 # CHANGING THE RULE clears the groups the old rule named, and every paint is
 # total over the groups on screen (not just the ones its own rule names), so
 # switching from a commit buffer to a mail one cannot leave a stale
-# `subjectlong` mark behind -- see the worker for why one clear isn't enough.
+# `subjectlong` mark behind -- see the scan for why one clear isn't enough.
 # `rule` with no argument is the off switch for a projection: it clears and marks
 # nothing (what lvi-ftype's default arm sends for a file type with no limit).
 # `rule off` goes further and takes the overlay down, which is what a projection
 # sends for a file type whose marks are not wanted -- both are no-ops when the
 # overlay is already off, so neither costs a round-trip per :e.
 #
-# SPAWN DISCIPLINES: every subcommand self-backgrounds a --worker where it needs
-# the buffer (reading it needs lvi's event loop -- same reason as lvi-highlight),
-# so any binding is safe as `:bg`. Nothing here wants the tty.
+# Nothing here wants the tty, so bind it all `:bg`.
 #
 # CAVEATS (v1): the limit counts CHARACTERS, taking each UTF-8 continuation byte
 # as no cell of its own -- right for accented Latin text, still wrong for a tab
@@ -116,8 +114,7 @@
 #
 # Config: LVI (client, default `lvi`), LVI_HL_COL_DEFAULT (the rule a bare
 # `toggle`/`on` starts with when none is set, default 79), LVI_HL_COL_MAXBYTES
-# (skip buffers larger than this, default 262144), LVI_HL_COL_DEBUG (file to
-# capture worker stderr).
+# (skip buffers larger than this, default 262144).
 #
 # Spawn: bg
 
@@ -134,15 +131,13 @@ die() {
   exit 1
 }
 
-worker=; [ "$1" = "--worker" ] && { worker=1; shift; }
 want_wid=; [ "$1" = "-w" ] && { want_wid=${2:-}; shift 2; }
 target=${want_wid:-${LVI_WID:-auto}}
-wflag=; [ -n "$want_wid" ] && wflag="-w $want_wid"
 
 # `rule` and `scan` are the hook targets, and a hook must never banner: with no
 # view to project onto there is nothing to say, so they exit quiet where the
 # hand-run subcommands report. (lvi-ftype calls `rule` on every buffer entry.)
-quiet=$worker; case "${1:-}" in rule|scan) quiet=1 ;; esac
+quiet=; case "${1:-}" in rule|scan) quiet=1 ;; esac
 noview() { [ -n "$quiet" ] && exit 0; die "$@"; }
 
 # The socket path anchors our state files; resolve it the way lvi-list does.
@@ -171,9 +166,9 @@ groups_of() {
     | awk -F: 'NF { print (NF > 2 && $3 != "") ? $3 : "overlong" }' | sort -u
 }
 
-# ---- worker: the actual scan (runs with lvi's loop live) ---------------------
-if [ -n "$worker" ]; then
-  [ -f "$flag" ] || exit 0            # toggled off while we were queued
+# ---- the scan ----------------------------------------------------------------
+hlcol_scan() {
+  [ -f "$flag" ] || exit 0            # the gate that makes the hooks no-ops
   # An EMPTY rule is not an early exit: it is "mark nothing", and the paint below
   # is what unmarks (a projection clearing the limit for a file type with none).
   rule=$(cat "$rulef" 2>/dev/null)
@@ -287,20 +282,14 @@ EOF
   # awk emitted, clearing any earlier over-cap or bad-rule notice).
   "$LVI" -w "$target" -- "$@"
   printf '%s\n' $cur > "$paintf"
-  exit 0
-fi
-
-# ---- subcommands -------------------------------------------------------------
-hlcol_scan() {
-  [ -f "$flag" ] || exit 0                  # the gate that makes the hooks no-ops
-  ( "$0" --worker $wflag >"${LVI_HL_COL_DEBUG:-/dev/null}" 2>&1 & )
 }
 
+# ---- subcommands -------------------------------------------------------------
 # Install the rule. Only the rule -- clearing the old rule's groups from HERE
 # looks right and isn't: the clear goes out detached, so it can arrive after the
 # newer scan's paint and wipe marks that belong on screen (which is how a commit
 # body's marks went missing while the subject's survived). Every screen change
-# goes through the worker's one total paint instead, empty rule included.
+# goes through the scan's one total paint instead, empty rule included.
 #
 # An EMPTY rule leaves a ZERO-byte file, not a bare newline: `on` falls back to
 # LVI_HL_COL_DEFAULT on an empty rule file and tests its SIZE, so a "\n" reads as
