@@ -211,7 +211,7 @@ a process boundary that keeps the core from drifting.
 
 The dispatcher also has a **fourth exit point**: any command lvi doesn't recognize
 is handed to the system `ex`. lvi writes the buffer to a temp file, drives
-`ex -s` with a short script (a preamble that mirrors lvi's marks and cursor line,
+`ex -s` with a short script (a preamble that mirrors lvi's marks, cursor line and indent options,
 then the command verbatim), and reads the result back as one undoable change. So
 the whole of ex's line editing — `:s`, `:g`, `:m`, addressing — is available
 Without lvi trying to faithfully reimplement the whole thing.

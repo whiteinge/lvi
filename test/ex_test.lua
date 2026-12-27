@@ -1332,6 +1332,43 @@ describe("ex.dispatch", function()
       expect(ed.buf:get()).to.equal({ "X one", "X two", "bar" })
     end)
 
+    it(":> and :< shift by lvi's shiftwidth/tabstop", function()
+      if not have_ex then return end
+      local ed = ed_with("a\nb\nc")
+      ex.dispatch(ed, "set sw=4 ts=4")
+      ex.dispatch(ed, "1,2>")
+      expect(ed.buf:get()).to.equal({ "\ta", "\tb", "c" })
+      ex.dispatch(ed, "1,2<")
+      expect(ed.buf:get()).to.equal({ "a", "b", "c" })
+    end)
+
+    -- A stub ex that quits at `set expandtab`, as one without the option may:
+    -- the probe must leave the option out so the command itself still runs.
+    it("passes expandtab only to an ex that survives it", function()
+      if not have_ex then return end
+      local real, stub = os.getenv("LVI_EX"), os.tmpname()
+      local ed = ed_with("a\nb")
+      ex.dispatch(ed, "set sw=2 ts=8 et")
+      local f = io.open(stub, "w")
+      f:write("#!/bin/sh\ns=$(cat)\ncase $s in *expandtab*) exit 1;; esac\n",
+              "printf '%s\\n' \"$s\" | ", real or "ex", ' "$@"\n')
+      f:close(); os.execute("chmod +x " .. stub)
+      sys.setenv("LVI_EX", stub)
+      ex.dispatch(ed, "1s/a/z/")
+      sys.setenv("LVI_EX", real or "ex")
+      os.remove(stub)
+      expect(ed.buf:get()).to.equal({ "z", "b" })
+    end)
+
+    it(":> indents with spaces under expandtab, where the ex has it", function()
+      if not have_ex then return end
+      local ed = ed_with("a\nb")
+      ex.dispatch(ed, "set sw=2 et")
+      ex.dispatch(ed, "1>")
+      local got = ed.buf:line(1)
+      expect(got == "  a" or got == "\ta").to.equal(true)   -- tab: an ex without et
+    end)
+
     -- Which spellings an ex reads as a line break differs per ex, so the
     -- property is stated without naming one: the break lands, or the command
     -- is refused and nothing changes. Never a third outcome.

@@ -758,7 +758,9 @@ spaces and tabs included.
 		How many columns a literal tab renders as.
 	*shiftwidth*=_N_ (*sw*)
 		The indent step for *>>*/*<<* (and *>*/*<*, and insert mode's
-		*Ctrl-T*/*Ctrl-D*).
+		*Ctrl-T*/*Ctrl-D*). *:>* and *:<* use it too: lvi passes *shiftwidth*,
+		*tabstop* and *expandtab* to the system *ex* that runs them. An *ex*
+		with no *expandtab* option indents with tabs.
 	*expandtab*, *noexpandtab* (*et*, *noet*)
 		Indent with spaces, one *shiftwidth*, instead of a tab for *>>* and the
 		insert-mode *<Tab>* key; *tabstop* then only sets how wide a literal tab

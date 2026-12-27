@@ -583,8 +583,9 @@ end
 --
 -- The script is a PREAMBLE that mirrors lvi's state into ex, then the user's
 -- command verbatim (so ex parses its own addresses), then wq!: we recreate each
--- lvi mark (so `:'a,'bs/...` resolves) and set ex's current line to lvi's cursor
--- (so a bare `:s` acts on the right line). No parsing of the user command needed.
+-- lvi mark (so `:'a,'bs/...` resolves), set ex's current line to lvi's cursor
+-- (so a bare `:s` acts on the right line), and copy the indent options (so `:>`
+-- shifts by the same step as `>>`; `ex -s` reads no rc of its own). No parsing of the user command needed.
 --
 -- Limits (documented, by design): output is discarded (this is for buffer edits,
 -- not `:g//p`); ex errors are not reliably reportable (Vim's `ex -s` returns 1
@@ -604,10 +605,23 @@ local function run_ex(ed, exe, text, script)
   return result, code
 end
 
+-- expandtab is not POSIX, and an ex that rejects it may abandon the rest of the
+-- script, turning every delegated command into a silent no-op. So ask by
+-- behaviour, once per ex per process: does a command after `set et` still run?
+-- If not, leave it out, and that ex's `:>` indents with tabs.
+local takes_et = {}
+local function survives_et(ed, exe)
+  if takes_et[exe] == nil then
+    takes_et[exe] = run_ex(ed, exe, "x\n", "set expandtab\ns/x/y/\nwq!") == "y\n"
+  end
+  return takes_et[exe]
+end
+
 local function do_ex(ed, line)
   local exe = os.getenv("LVI_EX") or "ex"
   local src = ed.buf:text()
-  local pre = {}
+  local pre = { ("set shiftwidth=%d tabstop=%d"):format(ed.opts.shiftwidth, ed.opts.tabstop) }
+  if ed.opts.expandtab and survives_et(ed, exe) then pre[#pre + 1] = "set expandtab" end
   for m, pos in pairs(ed.marks) do
     if m:match("^%l$") then pre[#pre + 1] = clampline(ed, pos[1]) .. "mark " .. m end
   end
