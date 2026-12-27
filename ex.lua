@@ -673,7 +673,9 @@ local function delegate_ex(ed, line)
   return do_ex(ed, line)
 end
 
--- Run a :textobj/:motion filter and return its stdout. The view's marks go along
+-- Run a :textobj/:motion filter and return its stdout, plus the reason if it
+-- failed and said why on stderr. (A bare non-zero exit stays quiet: a grep that
+-- matched nothing is "no target", not a fault.) The view's marks go along
 -- in $LVI_MARKS, one "MARK LINE COL" per line, sorted by name (the shape of
 -- `:marks` minus the text). It could ask for them over the socket, but handed over
 -- they come from the same moment as the text and cursor it was given, and most
@@ -683,8 +685,8 @@ local function run_filter(ed, full)
   local ms = {}
   for m, p in pairs(ed.marks) do ms[#ms + 1] = ("%s %d %d"):format(m, p[1], p[2]) end
   table.sort(ms)
-  local _, out = ed.exec(full, { env = { LVI_MARKS = table.concat(ms, "\n") } })
-  return out
+  local code, out, err = ed.exec(full, { env = { LVI_MARKS = table.concat(ms, "\n") } })
+  return out, (code ~= 0 and err:find("%S")) and fail_reason(err, code) or nil
 end
 
 -- Custom text objects (`:textobj KEY CMD`). The normal-mode dispatch calls this
@@ -703,18 +705,17 @@ end
 --   char L1 C1 L2 C2   a charwise range, 1-based, byte columns, inclusive of both ends
 --   line L1 L2         a linewise range (whole lines L1..L2)
 --   (nothing)          no such object at the cursor -- a clean no-op
--- Anything malformed is treated as "no object". Returns sl,sc,tl,tc,kind or nil.
+-- Anything malformed is treated as "no object", and a failing tool's stderr goes on
+-- the message line. Returns sl,sc,tl,tc,kind or nil.
 function M.textobj_range(ed, cmd, around, key)
   local tmp = vpath.tmp()
   local wf = io.open(tmp, "wb"); if not wf then return nil end
   wf:write(ed.buf:text()); wf:close()
   -- All args are shell-safe (a path in the private dir, a literal i/a, digits).
-  -- stderr to /dev/null for the same reason motion_target does it: the editor
-  -- holds the terminal in raw mode on the alternate screen, so a filter's
-  -- diagnostics would land in the middle of the text.
-  local full = ("%s '%s' %s %d %d 2>/dev/null"):format(cmd, tmp, around and "a" or "i", ed.cy, ed.cx)
-  local out = run_filter(ed, full)
+  local full = ("%s '%s' %s %d %d"):format(cmd, tmp, around and "a" or "i", ed.cy, ed.cx)
+  local out, why = run_filter(ed, full)
   os.remove(tmp)
+  if why then ed.message, ed.message_hl = why, "Error" end
   local kind, rest = out:match("^%s*(%a+)%s+(.-)%s*$")
   if kind == "char" then
     local l1, c1, l2, c2 = rest:match("^(%d+)%s+(%d+)%s+(%d+)%s+(%d+)$")
@@ -748,18 +749,14 @@ end
 --   err TEXT          no target, and TEXT to say why (vi's "Pattern not found")
 --   (nothing)         no target and nothing to say -- a silent no-op
 -- Anything malformed is "no target". Returns tl,tc,kind,inclusive -- or nil plus
--- a message.
---
--- stderr goes to /dev/null: the editor holds the terminal in raw mode on the
--- alternate screen, so a filter's diagnostics would land in the middle of the
--- text. `err` is the channel that reaches the user.
+-- a message: its `err` text, or the first line of stderr if it failed.
 function M.motion_target(ed, cmd, count, arg)
   local tmp = vpath.tmp()
   local wf = io.open(tmp, "wb"); if not wf then return nil end
   wf:write(ed.buf:text()); wf:close()
-  local full = ("%s %s %d %d %d %s 2>/dev/null"):format(
+  local full = ("%s %s %d %d %d %s"):format(
                  cmd, sys.shq(tmp), count or 1, ed.cy, ed.cx, sys.shq(arg or ""))
-  local out = run_filter(ed, full)
+  local out, why = run_filter(ed, full)
   os.remove(tmp)
   local kind, rest = out:match("^%s*(%a+)%s+(.-)%s*$")
   if kind == "char" then
@@ -771,7 +768,7 @@ function M.motion_target(ed, cmd, count, arg)
   elseif kind == "err" and rest ~= "" then
     return nil, rest
   end
-  return nil
+  return nil, why
 end
 
 -- Parse a key notation string into raw bytes. Names (case-insensitive):

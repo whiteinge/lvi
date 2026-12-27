@@ -1161,6 +1161,16 @@ describe("ex.dispatch", function()
       expect((ex.motion_target(ed, "true", 1, ""))).to_not.exist()
       expect((ex.motion_target(ed, "sh -c 'echo garbage here'", 1, ""))).to_not.exist()
     end)
+    it("a failing motion or text object says why, unless it exits quietly", function()
+      local ed = ed_with("hello")
+      local broken, quiet = "sh -c 'echo broken >&2; exit 2'", "sh -c 'exit 1'"
+      expect(select(2, ex.motion_target(ed, broken, 1, ""))).to.equal("broken")
+      expect(select(2, ex.motion_target(ed, quiet, 1, ""))).to_not.exist()
+      expect((ex.textobj_range(ed, quiet, true, "m"))).to_not.exist()
+      expect(ed.message).to_not.exist()
+      expect((ex.textobj_range(ed, broken, true, "m"))).to_not.exist()
+      expect(ed.message).to.equal("broken")
+    end)
 
     -- The filter gets the buffer as it stands (unsaved edits included), the
     -- count, the cursor, and the prompted argument -- in that order.

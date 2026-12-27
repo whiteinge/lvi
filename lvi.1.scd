@@ -903,7 +903,8 @@ spaces and tabs included.
 	through the ordinary path, exactly like a builtin object. It is invoked *cmd TMPFILE i|a LINE COL* (buffer text in a private temp file,
 	cursor 1-based in bytes) and prints one line: *char L1 C1 L2 C2* for a
 	charwise inclusive byte range, *line L1 L2* for whole lines, or nothing for
-	no object. The view's marks are in *LVI_MARKS* (see *ENVIRONMENT*).
+	no object. If it fails, the first line of its standard error is shown. The
+	view's marks are in *LVI_MARKS* (see *ENVIRONMENT*).
 	*contrib/lvi-textobj-tag* implements HTML *it*/*at* this way,
 	teaching lvi no HTML; see *contrib/README.md*.
 
@@ -933,7 +934,8 @@ spaces and tabs included.
 	  first non-blank.
 	- *err TEXT* -- no target, with _TEXT_ on the message line (vi's "Pattern not
 	  found").
-	- Nothing at all -- no target and nothing to say, a silent no-op.
+	- Nothing at all -- no target and nothing to say, a silent no-op. (If it
+	  failed, the first line of its standard error is shown.)
 
 	*contrib/lvi-search --motion* is search as a motion, in POSIX BREs; see
 	*contrib/README.md*. A *map* on the same key does not conflict with it. Maps

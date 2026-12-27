@@ -223,7 +223,8 @@ first sketch and was dropped — a non-blocking channel can't cleanly hand you
 insert mode mid-edit, a list that arrives *after* the operator is no use to it,
 and waiting for a fast local filter is imperceptible. Both take the buffer text
 in a private temp file, the cursor 1-based in bytes, and the buffer's marks in
-`$LVI_MARKS` (one `MARK LINE COL` per line), all from the same moment. Both print one line:
+`$LVI_MARKS` (one `MARK LINE COL` per line), all from the same moment. If the tool
+fails, the first line of its stderr is shown. Both print one line:
 
 - `:textobj KEY CMD` → **`CMD TMPFILE i|a LINE COL`** → `char L1 C1 L2 C2`
   (charwise, inclusive, byte columns), `line L1 L2` (whole lines), or nothing for
