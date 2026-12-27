@@ -490,7 +490,7 @@ hi invisnbsp  bg=130 pri=15            " list paint, or they lose the cell
 " reverts the whole format, and an already-formatted buffer is untouched.
 " Format, then :w (an `on write` format would re-dirty the buffer after every
 " save, so there is deliberately no hook here). \= mirrors vim's = operator.
-map \= :bg lvi-fmt<CR>
+map \= :run lvi-fmt<CR>
 "
 " That is CODE formatting. For PROSE, gq reflows a motion/text object through the
 " `fmtprg` option (default fmt(1)); gqip reflows a paragraph, gqq the line. fmtprg

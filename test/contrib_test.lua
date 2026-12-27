@@ -421,23 +421,23 @@ describe("contrib", function()
       cleanup(d)
     end)
 
-    it("lvi-fmt --worker splices, restores the cursor, clears, fires", function()
+    it("lvi-fmt splices, restores the cursor, clears, fires", function()
       local d = stub({ buffer = "b\na\n", path = "x.txt\n", pos = "2\t1\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_SOCK = d .. "/sock",
-            LVI_FMT_CMD = "sort", LVI_LINE = "2", LVI_COL = "1" },
-        "contrib/lvi-fmt --worker")
+            LVI_FMT_CMD = "sort", LVI_LINE = "2", LVI_COL = "1", LVI_REV = "7" },
+        "contrib/lvi-fmt")
       local log = read(d .. "/log")
       expect(log:find("^%%p\npath\n")).to.exist()       -- read buffer, then name
-      expect(log:find("!sed %-n '1,2p'")).to.exist()    -- the changed-window splice
+      expect(log:find("ifrev 7 1,2!sed %-n '1,2p'")).to.exist()    -- the changed-window splice
       expect(log:find("\npos 1 1\n")).to.exist()        -- cursor followed its line
       expect(log:find("\nstatus fmt\nfire\n$")).to.exist()
       cleanup(d)
     end)
 
-    it("lvi-fmt --worker is a no-op on an already-formatted buffer", function()
+    it("lvi-fmt is a no-op on an already-formatted buffer", function()
       local d = stub({ buffer = "a\nb\n", path = "x.txt\n" })
       run({ LVI = STUB, STUB_DIR = d, LVI_SOCK = d .. "/sock", LVI_FMT_CMD = "sort" },
-        "contrib/lvi-fmt --worker")
+        "contrib/lvi-fmt")
       expect(read(d .. "/log"):find("status fmt")).to.exist()  -- clears any old failure
       expect(read(d .. "/log"):find("fire")).to_not.exist()    -- but no edit, no fire
       cleanup(d)
@@ -2513,6 +2513,7 @@ wait
         local cases = {
           { "cmd  lvi-ftype ",   "normal :bg lvi-ftype\n" },
           { "cmd  lvi-buf ",     "normal :silent !lvi-buf\n" },
+          { "cmd  lvi-fmt ",     "normal :run lvi-fmt\n" },
           { "cmd  lvi-tags ",    "normal :silent !lvi-tags\n" },
           { "cmd  lvi-reflow ",  "normal :.!lvi-reflow\n" },
           { "cmd  lvi-comment ", "normal :set operatorfunc=lvi-comment\n" },
