@@ -218,12 +218,14 @@ local function handle_socket_command(ed, line)
     if why then return why, "err" end
     ed.buf:undo_checkpoint()
     ed.inject, src.keys = src.keys, {}
-  end
-  if #ed.inject > 0 then
     pump(ed)
     -- The keys may have started something that waits in its turn.
-    if src then ed.sleep(function() return not ed.kb_blocked() end) end
+    ed.sleep(function() return not ed.kb_blocked() end)
+  elseif not src and #ed.inject > 0 then
+    pump(ed)
   end
+  -- With a source, what is in ed.inject otherwise is not ours: it is the rest of
+  -- the line of keys whose command is waiting, maybe for us.
   return payload, status
 end
 M.handle_socket_command = handle_socket_command

@@ -214,6 +214,15 @@ describe("jobs under a view", function()
     end)
   end)
 
+  -- The keys after the waiting command are in the funnel all the while. A request
+  -- from the child must not take them for its own and wait for the keyboard.
+  it("answers a child while keys are queued behind the command", function()
+    with_view("a\nb\n", function(v)
+      v(("normal :run %s -- 1d\rx"):format(v.back))
+      expect((v("%p"))).to.equal("")
+    end)
+  end)
+
   it("pipes registers through their backend", function()
     with_view("a\nb\n", function(v)
       local o = path.tmp(); v.tmp[1] = o
