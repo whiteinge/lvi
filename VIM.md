@@ -123,6 +123,7 @@ same few spellings recur, and most have no vim equivalent:
 | --- | --- | --- |
 | `viwc`, `vt)d` | `ciw`, `dt)` | core |
 | `Vjj>`, `Vipd` | `3>>`, `dip` | core |
+| `Vjj>` then `.` | `>2j`, `>ip` or `>'b`, then `.` — from the top line down, since `.` reruns the motion from the cursor (a mark *above* you shifts once, then only its own line) | core |
 | `Ctrl-V` block edit | `:[range]normal keys`, or a `!` filter over the range | core |
 | `!{motion}`, `!!`, `:%!cmd` | identical — `!ip sort` filters the paragraph, `!G column -t` to end of file. `gq` is `!` with a fixed command | core |
 | multiple cursors | `:%normal @a` — record once, stamp across a range | core |
