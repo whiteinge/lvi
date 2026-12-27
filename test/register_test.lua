@@ -9,16 +9,18 @@ local editor = require("editor")
 local ex     = require("ex")
 local describe, it, expect = lust.describe, lust.it, lust.expect
 
--- An editor with a live interpreter and STUB backend I/O: reg_write appends
--- {cmd, text} to `writes`, reg_read returns whatever `clip` currently holds for
+-- An editor with a live interpreter and a STUB ed.exec: a write appends
+-- {cmd, text} to `writes`, a read returns whatever `clip` currently holds for
 -- the command. No real shell-out, so the register logic is tested in isolation.
 local function make(text)
   local ed = editor.new_ed()
   ed.buf = buffer.new(text)
   ed.writes = {}
   ed.clip = {}                                  -- cmd -> stdout the stub read returns
-  ed.reg_write = function(cmd, t) ed.writes[#ed.writes + 1] = { cmd = cmd, text = t } end
-  ed.reg_read  = function(cmd) return ed.clip[cmd] or "" end
+  ed.exec = function(cmd, o)
+    if o and o.input then ed.writes[#ed.writes + 1] = { cmd = cmd, text = o.input } end
+    return 0, ed.clip[cmd] or "", ""
+  end
   ed.interp = coroutine.create(function() normal.loop(ed) end)
   assert(coroutine.resume(ed.interp))
   return ed

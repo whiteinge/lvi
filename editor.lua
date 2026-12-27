@@ -38,7 +38,6 @@ local M = {}
 --   * source, sleep, wait_key, claim, tty_job, ... -- who waits for what; jobs.attach
 --   * interp                             -- the normal-mode coroutine
 --   * export_context, spawn_bg, fire_event, stamp, file_changed, splice_hook
---   * reg_read, reg_write                -- command-backed register I/O (no tty)
 --   * suspend, with_tty, shell, suspend_self, complete_run  -- tty capabilities,
 --     ABSENT headless; ex feature-detects them (`if ed.shell then ...`)
 --   * read_line                          -- the keyboard capability, injected by
@@ -694,18 +693,6 @@ function M.run(opts)
     ed.export_context(buf)
     if line1 then sys.setenv("LVI_LINE1", line1); sys.setenv("LVI_LINE2", line2 or line1) end
     os.execute("( trap '' HUP; " .. cmd .. " ) >/dev/null 2>&1 &")
-  end
-  -- Command-backed registers (`:register`): a yank/delete into the register pipes
-  -- its text to `write`; a put reads `read`'s stdout. Tty-free, so they work over
-  -- the socket headless too. Errors are swallowed: a missing clipboard tool degrades
-  -- to a no-op put / a discarded yank, never a broken command (the same spirit as
-  -- the `ex -s` delegation).
-  ed.reg_write = function(cmd, text)
-    ed.exec(cmd, { input = text })
-  end
-  ed.reg_read = function(cmd)
-    local _, out = ed.exec(cmd)
-    return out
   end
   -- Keep marks/jumps honest across edits (see make_splice_hook); bufs attaches
   -- this to each buffer as it becomes current, so it must exist before init.

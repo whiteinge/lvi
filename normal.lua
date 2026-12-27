@@ -196,8 +196,7 @@ end
 -- reads fresh from the `read` command instead of ed.regs. This is the clipboard
 -- seam -- `register + read wl-paste write wl-copy` makes "+ the system clipboard
 -- -- but the core learns nothing about clipboards: which command is pure config,
--- and any register name can be backed. The shell-out is injected (ed.reg_read /
--- ed.reg_write, absent headless), so this module stays pure/testable.
+-- and any register name can be backed.
 local set_reg = ex.set_reg   -- one implementation, shared with ex.lua's :d (M.set_reg there)
 -- Deletes and changes route through set_del_reg instead, which layers vi's
 -- numbered ("1.."9) and small-delete ("-) bookkeeping on top of set_reg; yanks
@@ -222,8 +221,8 @@ end
 
 local function get_reg(ed, name)
   if name and name:match("%u") then name = name:lower() end  -- "Ap reads buffer a (append is a write-side distinction)
-  local be = name and ed.reg_backends[name]
-  if be and be.read and ed.reg_read then return reg_from_clip(ed.reg_read(be.read)) end
+  local clip = name and ex.reg_read(ed, name)
+  if clip then return reg_from_clip(clip) end
   return ed.regs[name or '"']
 end
 

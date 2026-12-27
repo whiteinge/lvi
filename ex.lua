@@ -45,11 +45,20 @@ function M.record_history(ed, cmd, h)
 end
 
 -- Pipe register text to a backend's `write` command (the clipboard seam) when
--- the register NAME is command-backed (:register) and we can shell out (absent
--- headless). No-op otherwise.
+-- the register NAME is command-backed (:register). No-op otherwise. Errors are
+-- swallowed, here and in reg_read: a missing clipboard tool means an empty put or a
+-- yank that stays in lvi, never a broken command.
 local function reg_pipe(ed, name, text)
   local be = ed.reg_backends[name]
-  if be and be.write and ed.reg_write then ed.reg_write(be.write, text) end
+  if be and be.write then ed.exec(be.write, { input = text }) end
+end
+
+-- A read-backed register's text, fresh from its `read` command; nil if NAME has none.
+function M.reg_read(ed, name)
+  local be = ed.reg_backends[name]
+  if not (be and be.read) then return nil end
+  local _, out = ed.exec(be.read)
+  return out
 end
 
 -- Write a register value. A register is { text, linewise }. `name` (nil = the
@@ -1771,9 +1780,7 @@ local function do_register_raw(ed, args)
   if name == '""' then name = '"' end
   if #name ~= 1 then return "usage: registers! NAME", "err" end
   if name:match("%u") then name = name:lower() end
-  local be, text = ed.reg_backends[name]
-  if be and be.read and ed.reg_read then text = ed.reg_read(be.read)
-  else text = ed.regs[name] and ed.regs[name].text end
+  local text = M.reg_read(ed, name) or (ed.regs[name] and ed.regs[name].text)
   if not text or text == "" then return ("registers!: register %s is empty"):format(name), "err" end
   return text, "ok"
 end
