@@ -47,16 +47,13 @@ bare `:w` runs the line under the cursor; `:bd` cancels.
 ### File and path work goes through `:sh`
 
 The prompt has no completion, so build the path in a shell that has one. `:sh`
-drops you to `$SHELL` with the view's id in the environment; queue the command
-and leave:
+drops you to `$SHELL` with the view's id in the environment; send the command from
+there:
 
 ```sh
-lvi -w "$LVI_WID" -d -- "w $PWD/notes.txt"
-exit
+lvi -w "$LVI_WID" -- "w $PWD/notes.txt"
 ```
 
-The `-d` (detach) matters — the editor is parked while the shell runs, so a
-synchronous `lvi -w` would wait on it forever.
 [`contrib/lvi-shell.sh`](contrib/lvi-shell.sh) wraps the pattern in
 `lvi-saveas`, `lvi-mv` and friends (source it from your *shell* rc; `lvi-help`
 lists them). There is no `%` or `#` in ex file arguments either: those arguments
@@ -93,6 +90,8 @@ same few spellings recur, and most have no vim equivalent:
 - **`:bg CMD`** runs a command detached, with no terminal handover and no
   alt-screen flash. It is what a map fires for a tool that needs no terminal, and
   the reason most bindings below read `:bg something`.
+- **`:run CMD`** is the same, except that the keys you type next wait for it. Use it
+  when you need the result before going on.
 - **`:silent !CMD`** hands the terminal over, for a tool that draws its own
   screen — every picker. This one is vim's.
 - **`:prompt / CMD`** reads a line first, under the given prompt, and runs `CMD`
@@ -206,8 +205,8 @@ env knob.
 | Plugin | lvi | Key or rc line |
 | --- | --- | --- |
 | fzf.vim, ctrlp | `lvi-open`, `lvi-buf`, `lvi-cmd` — `$LVI_PICKER` aims them all | `map \f :silent !lvi-open<CR>` |
-| Tagbar, vista | `lvi-tags` — the current file's tags in a picker, so jump and outline are one key (`:wbuf` snapshots the buffer for it to read) | `map \tt :wbuf<CR>:silent !lvi-tags<CR>` |
-| vim's `tags` option, `:tselect` | `lvi-tagfile` — `readtags` over the project's `tags` file, in the same picker; the file is found by walking up from the buffer, then from the cwd | `map \tp :wbuf<CR>:silent !lvi-tagfile<CR>` |
+| Tagbar, vista | `lvi-tags` — the current file's tags in a picker, so jump and outline are one key | `map \tt :silent !lvi-tags<CR>` |
+| vim's `tags` option, `:tselect` | `lvi-tagfile` — `readtags` over the project's `tags` file, in the same picker; the file is found by walking up from the buffer, then from the cwd | `map \tp :silent !lvi-tagfile<CR>` |
 | vim-unimpaired | the `]x`/`[x` pairs in the sample rc: `]c` hunks, `]e` lint, `]s` spelling | `map ]e :bg lvi-list next lint<CR>` |
 | vim-illuminate, interestingwords | `lvi-match` — sticky pattern marks, one color apiece | `map \hm :bg lvi-match add --word -F "$LVI_CWORD"<CR>` |
 | vim-searchindex | the list's `[3/57]` counter in the status line | `lvi-list` |
@@ -230,7 +229,7 @@ env knob.
 | ALE, Syntastic, neomake | `lvi-lint` — one small adapter per linter, findings as a list | `on write lvi-lint` |
 | coc.nvim, vim-lsp, nvim-lspconfig | `lvi-lsp` — `def` jumps to the definition, `refs` lists the uses, both as lists; the server is spawned per press, so there is no daemon. Hover, project-wide rename and call hierarchy are not written yet | `map <C-]> :bg lvi-lsp def<CR>`, and `\u` for `refs` |
 | vim-polyglot and friends (syntax) | `lvi-highlight` — Pygments or bat lexers over the live buffer | `on change lvi-highlight` |
-| neoformat, vim-autoformat | `lvi-fmt` — splices back only the changed window | `map \= :bg lvi-fmt<CR>` |
+| neoformat, vim-autoformat | `lvi-fmt` — splices back only the changed window | `map \= :run lvi-fmt<CR>` |
 | vim-sleuth, editorconfig-vim | `lvi-detect-indent` (delegates to `editorconfig`(1) when present) | called by `lvi-ftype` |
 | supertab, completion plugins | `lvi-complete` on insert-mode `Ctrl-N`/`Ctrl-P`, `Ctrl-X f` for paths | `on complete lvi-complete` |
 | emmet, vim-ragtag (tag objects) | `lvi-textobj-tag` — `cit`, `dat`, `yat` | `textobj t lvi-textobj-tag` |
