@@ -283,7 +283,8 @@ map \yy :silent !lvi-yankring pick<CR>     " or pick any entry through $LVI_PICK
 " ---- open files and buffers -------------------------------------------- {{{
 
 " lvi-open fuzzy-picks a file ($LVI_PICKER, default fzf) and opens it with :e
-" over the socket. The picker needs the terminal, so it runs under :silent !. \f = find (the open leaf).
+" over the socket. The picker needs the terminal, so it runs under
+" :silent !. \f = find (the open leaf).
 map \f :silent !lvi-open<CR>
 
 " lvi-buf is the same picker over :ls -- the buffers already open, rather than
