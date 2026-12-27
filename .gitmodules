@@ -4,3 +4,6 @@
 [submodule "vendor/lust"]
 	path = vendor/lust
 	url = https://github.com/bjornbytes/lust.git
+[submodule "vendor/luastatic"]
+	path = vendor/luastatic
+	url = https://github.com/ers35/luastatic.git

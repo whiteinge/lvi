@@ -20,9 +20,9 @@ DESTDIR ?=
 LUAJIT  ?= luajit
 SCDOC   ?= scdoc
 INSTALL ?= install
-# luastatic is a single Lua script; point this at it however it is installed,
-# e.g. LUASTATIC='luajit /path/to/luastatic.lua'.
-LUASTATIC ?= luastatic
+# A single Lua script, vendored as a submodule. Build-time only, so it is not in
+# VENDOR and never installed. Absolute because `static` runs it from a scratch dir.
+LUASTATIC ?= $(LUAJIT) $(CURDIR)/vendor/luastatic/luastatic.lua
 LUAJIT_PC ?= luajit
 LUAJIT_A  ?= $(shell pkg-config --variable=libdir $(LUAJIT_PC))/libluajit-5.1.a
 LUAJIT_CFLAGS ?= $(shell pkg-config --cflags $(LUAJIT_PC))

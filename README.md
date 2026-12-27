@@ -131,11 +131,17 @@ and a highlighter like **Pygments** or **bat** (`contrib/lvi-highlight`).
 
 ## Building and installing
 
+The vendored libraries are git submodules, so fetch them first in a fresh clone:
+
+```sh
+git submodule update --init
+```
+
 ```sh
 make man       # render lvi.1 from lvi.1.scd (needs scdoc)
 make test      # run the test suite
 make install   # PREFIX=/usr/local by default; honors PREFIX and DESTDIR
-make static    # one self-contained build/lvi (needs luastatic and a C compiler)
+make static    # one self-contained build/lvi (needs a C compiler and libluajit-5.1.a)
 make install-static  # install that binary instead of the LuaJIT runtime tree
 ```
 
@@ -145,9 +151,9 @@ the `contrib` helpers on `PATH`, and the manpage under `$(PREFIX)/share/man`.
 `make static` links LuaJIT and every module into one binary that runs without
 `luajit` installed. `make install-static` installs it in place of the launcher,
 with the `contrib` helpers and the manpage as usual (contrib isn't bundled; the
-helpers are separate scripts that find the binary as `lvi` on `PATH`). If
-`luastatic` isn't on `PATH`, point at the script:
-`make static LUASTATIC='luajit /path/to/luastatic.lua'`.
+helpers are separate scripts that find the binary as `lvi` on `PATH`). It is
+built with [luastatic](https://github.com/ers35/luastatic), a submodule under
+`vendor/`; set `LUASTATIC` to use another copy.
 
 ---
 
