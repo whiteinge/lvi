@@ -1169,15 +1169,18 @@ copies those lines, *:'a,'b m 0* moves them to the top, *:'a,'b !sort* filters
 them, *:'a,'b >* indents them. A mark rides along with edits made between the two
 ends, so the range you named stays the range you meant.
 
-To repeat an operator with *.*, work from the top down. *.* retypes the keys from
-wherever the cursor is now, and a shift leaves it on the first line of the range.
-With the mark at the bottom and the cursor at the top, *>'b* and then *..* shifts
-the same lines three times; so do *>ip* and *>4j*. With the mark at the top and
-the cursor at the bottom, *>'a* shifts the range once, but the cursor lands on the
-mark's own line and *.* shifts only that line. From there *mb'a>'b* marks the
-bottom, jumps to the top and shifts downward, and *.* repeats it. (Vim's marks
-behave the same way.) *contrib/lvi-textobj-marks* makes the text between two marks
-an object, *>am*, which repeats from anywhere.
+To repeat a shift with *.*, start it from the top line of the range. *.* retypes
+the keys from wherever the cursor is now, and a shift leaves the cursor on the
+range's first line. A count or an object already works that way: *>4j* or *>ip*,
+then *.* for each further level. With a mark, that means marking from the bottom
+up: *mb* on the last line, move up to the first, *>'b*, then *.*. Marking the top
+and moving down does not repeat: *>'a* shifts the range once, but the cursor lands
+on the mark's own line and *.* shifts only that line. (Vim's marks behave the same
+way.)
+
+To mark in either order and repeat from anywhere, use *contrib/lvi-textobj-marks*,
+which makes the text between two marks an object: *ma* at one end, *mb* at the
+other, then *>am* and *.*, or *<am* to go back.
 
 Relative and absolute addresses cover nearby ranges with no mark at all: *:.,+5d*
 is this line and five more, *:.,$d* runs to the end of the file, *:1,.d* deletes
@@ -1619,7 +1622,10 @@ below, with the happy-path rc lines that turn it on:
 *lvi-textobj-marks* -- the text between two marks
 	Mark a range once with *ma* and *mb*, then use it with any operator from
 	anywhere in the file: *>am*, *<am*, *dam* take the whole lines, *cim* and
-	*gUim* exactly mark to mark. *.* repeats it wherever the cursor is:
+	*gUim* exactly mark to mark. *.* repeats it wherever the cursor is. After
+	*dam* both marks sit on the line that followed the text, so a *.* there
+	deletes that line too. Uppercase marks do not work here when *lvi-gmark*
+	owns them:
 
 	```
 	textobj m lvi-textobj-marks a b

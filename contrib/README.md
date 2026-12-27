@@ -1164,10 +1164,12 @@ Set `ma` and `mb` at the two ends, in either order, and the range works with eve
 operator: `>am` shifts its lines, `gqam` reflows them, `cim` changes exactly from
 mark to mark. This is what Vim's `gv` is mostly used for. The range doesn't start
 at the cursor, so you can wander off, come back with `<am`, and `.` repeats from
-anywhere.
+anywhere. Watch `.` after a `dam`, though: both marks now sit on the line that
+followed the text, so it deletes that line too.
 
 The marks come from `$LVI_MARKS`, and which two to use is the rc line's choice, so
-a second pair is a second line on another key.
+a second pair is a second line on another key. Use lowercase marks if you run
+`lvi-gmark`: it owns the uppercase ones, so lvi has none to pass.
 
 ### `lvi-incr` — increment / renumber, since there's no Ctrl-A
 
