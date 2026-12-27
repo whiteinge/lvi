@@ -1032,14 +1032,7 @@ end
 -- so it never silently no-ops. jump returns the cursor unmoved (the tool moves
 -- asynchronously), so do_motion records no jumplist entry for it. Returns true
 -- when the event was fired (the caller then does nothing more).
-local function mark_event(ed, event, ch)
-  local hooks = ed.hooks and ed.hooks[event]
-  if not (ed.fire_event and hooks and #hooks > 0) then return false end
-  ed.event_mark = ch
-  ed.fire_event(event)          -- synchronous: spawns detached children with $LVI_MARK set
-  ed.event_mark = false
-  return true
-end
+local mark_event = ex.mark_event
 
 local motions = {
   [b("h")] = { kind = "char", move = function(ed, n)

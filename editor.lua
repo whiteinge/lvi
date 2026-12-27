@@ -90,8 +90,6 @@ function M.new_ed()
     motion_cmds = {},         -- :motion KEY -> {cmd, prompt} (external motions; see ex.motion_target)
     cmdchar = ":",            -- the character the command line prompts with (a :motion key borrows it)
     change_pending = false,   -- a keyboard edit awaits its debounced change hook
-    event_mark = false,       -- transient: the A-Z char while a markset/markjump hook fires (-> $LVI_MARK)
-    event_name = false,       -- transient: the event name while a hook fires (-> $LVI_EVENT)
     prompt_input = false,     -- transient: the line typed at a `:prompt` while its command runs (-> $LVI_INPUT)
     source_depth = 0,         -- :source nesting, capped to break mutual includes
     -- fmtprg seeds from $LVI_FMT (startup default) but is live-settable via
@@ -389,13 +387,16 @@ end
 -- Fire every hook registered for an event, each detached. `buf` (optional)
 -- overrides the buffer reported in the context env vars (for bufdelete). The
 -- generic firer behind both the idle `change` hook and the buffer events; bufs
--- calls it through the injected ed.fire_event so it needn't require editor.
-function M.fire(ed, event, buf)
+-- calls it through the injected ed.fire_event so it needn't require editor. `env` is
+-- extra $LVI_* values for the hooks, which always get $LVI_EVENT: it lets a tool
+-- split hook-fired from asked-for behavior (contrib/lvi-lint stays quiet about an
+-- unlintable buffer under a hook, errors when run by hand).
+function M.fire(ed, event, buf, env)
   local hooks = ed.hooks[event]
   if not hooks then return end
-  ed.event_name = event                -- -> $LVI_EVENT, via export_context
-  for _, cmd in ipairs(hooks) do ed.spawn_bg(cmd, buf) end
-  ed.event_name = false
+  env = env or {}
+  env.LVI_EVENT = event
+  for _, cmd in ipairs(hooks) do ed.spawn_bg(cmd, buf, env) end
 end
 
 -- Called when the poll loop goes idle: run each registered `change` hook once,
@@ -646,40 +647,16 @@ function M.run(opts)
     -- so (a scratch buffer can have a real path). The slots are blank-padded, so
     -- a child tests them with a glob -- `case $LVI_FLAGS in *s*)` -- not equality.
     sys.setenv("LVI_FLAGS", bufs.flags(ed, buf))
-    -- The A-Z char behind a `markset`/`markjump` fire (the global-mark seam);
-    -- empty for every other spawn, so no child sees a stale mark. Set transiently
-    -- by normal.lua right around the fire, same discipline as the range vars below.
-    sys.setenv("LVI_MARK", ed.event_mark or "")
     -- The line the user typed at a `:prompt`, for the command that prompt is
-    -- running; empty for every other spawn, the LVI_MARK discipline again. The
-    -- env is the whole handoff -- the text is never spliced into the command
-    -- line -- so a pattern holding spaces, quotes or a `$(...)` reaches the tool
+    -- running; empty for every other spawn. The env is the whole handoff -- the
+    -- text is never spliced into the command line -- so a pattern holding spaces, quotes or a `$(...)` reaches the tool
     -- as itself, quoted by the binding (`"$LVI_INPUT"`) rather than by us.
     sys.setenv("LVI_INPUT", ed.prompt_input or "")
-    -- The event behind an `:on` hook fire; empty for every other spawn (`:bg`,
-    -- `:!`, g@). Set transiently by M.fire, the LVI_MARK discipline -- it lets a
-    -- tool split hook-fired from asked-for behavior (contrib/lvi-lint stays
-    -- quiet about an unlintable buffer under a hook, errors when run by hand).
-    sys.setenv("LVI_EVENT", ed.event_name or "")
-    -- Range bounds default to empty here (the no-range state every spawn surface
-    -- re-establishes); a ranged `:bg` or g@ overwrites them, right after this runs,
-    -- so a prior ranged spawn can't leak its L1/L2 into a later rangeless child.
-    -- COL1/COL2/KIND are the g@ (operatorfunc) extension: a motion-scoped span
-    -- carries byte columns and a char/line kind on top of the line pair, so a
-    -- charwise operator can act on part of a line. Blank for a plain :bg range
-    -- (which is line-granular) and for the rangeless case, same discipline.
-    sys.setenv("LVI_LINE1", "")
-    sys.setenv("LVI_LINE2", "")
-    sys.setenv("LVI_COL1", "")
-    sys.setenv("LVI_COL2", "")
-    sys.setenv("LVI_KIND", "")
   end
   -- Spawn a shell command detached and non-blocking, with its output discarded
   -- (a hook must not write to the tty or block the poll loop). Used to fire
-  -- event hooks; the subshell backgrounds so os.execute returns at once. When a
-  -- ranged `:bg` supplies line1/line2, they're exported as $LVI_LINE1/$LVI_LINE2
-  -- so a tool can act on a user-typed line range (the read-only sibling of `:!`);
-  -- absent, the child sees them empty (cleared by export_context above).
+  -- event hooks; the subshell backgrounds so os.execute returns at once. `env` is
+  -- extra $LVI_* values for this child only: a hook's event, a ranged `:bg`'s lines.
   --
   -- `trap '' HUP`: the child shares lvi's process group, and when the session
   -- leader exits the kernel HUPs that group -- under tmux, closing the pane.
@@ -689,10 +666,11 @@ function M.run(opts)
   --
   -- It carries no job token (LVI_BUSY is blank except as a job starts): nothing
   -- waits for it, so it may wait for the view as long as it likes.
-  ed.spawn_bg = function(cmd, buf, line1, line2)
+  ed.spawn_bg = function(cmd, buf, env)
     ed.export_context(buf)
-    if line1 then sys.setenv("LVI_LINE1", line1); sys.setenv("LVI_LINE2", line2 or line1) end
+    jobs.set_env(env)
     os.execute("( trap '' HUP; " .. cmd .. " ) >/dev/null 2>&1 &")
+    jobs.clear_env(env)
   end
   -- Keep marks/jumps honest across edits (see make_splice_hook); bufs attaches
   -- this to each buffer as it becomes current, so it must exist before init.
@@ -746,10 +724,9 @@ function M.run(opts)
   -- this view back over the socket (`lvi -w "$LVI_WID" -- ...`).
   sys.setenv("LVI_WID", ed.wid)
   sys.setenv("LVI_SOCK", ed.sock_path)
-  -- A view launched from another view's child (`:!lvi other`) inherits that
-  -- view's job token. It means nothing here; clear it so our children don't
-  -- carry it.
-  sys.setenv("LVI_BUSY", "")
+  -- A view launched from another view's child (`:!lvi other`) inherits what that
+  -- child was given, its job token included. None of it means anything here.
+  for _, k in ipairs(jobs.PER_CHILD) do sys.setenv(k, "") end
   jobs.attach(ed)
   -- `lvi -q FILE` parks the errorfile path here for a `ready` hook to consume
   -- (e.g. `on ready ... lvi-list load "$LVI_QUICKFIX" ...` in the rc). The core
@@ -782,13 +759,13 @@ function M.run(opts)
   -- events. Doing it here keeps startup buffer construction (and rc-time :e)
   -- silent; from now on every switch fires bufleave/bufenter through bufs. One
   -- initial bufenter lets lists paint the starting buffer.
-  ed.fire_event = function(event, buf)
+  ed.fire_event = function(event, buf, env)
     -- Keep the `<socket>.file` sidecar naming the current buffer's file, so
     -- `lvi -l`'s third column comes from an offline directory read -- never a
     -- per-view socket round-trip that a hung view could stall. bufenter is
     -- exactly "the current buffer changed" (including the initial one below).
     if event == "bufenter" then M.note_file(ed) end
-    M.fire(ed, event, buf)
+    M.fire(ed, event, buf, env)
   end
   ed.fire_event("bufenter")
   -- One-shot startup event: the view is fully live (socket up, rc loaded). Fired

@@ -1333,11 +1333,10 @@ describe("ex.dispatch", function()
       expect(select(2, ex.dispatch(ed, "bg"))).to.equal("err")   -- empty command
     end)
     it(":[range]bg resolves the address and hands the bounds to spawn_bg", function()
-      -- editor.lua's spawn_bg stamps these into $LVI_LINE1/$LVI_LINE2; that setenv
-      -- lives in the tty/socket path (editor.new), so here we verify ex.lua's half:
-      -- the range it resolves and passes. Stub spawn_bg to capture the args.
+      -- Only ex.lua's half: the range it resolves and passes. Stub spawn_bg to
+      -- capture it.
       local ed = ed_with("a\nb\nc\nd\ne"); local args
-      ed.spawn_bg = function(cmd, buf, l1, l2) args = { cmd = cmd, l1 = l1, l2 = l2 } end
+      ed.spawn_bg = function(_, _, env) env = env or {}; args = { l1 = env.LVI_LINE1, l2 = env.LVI_LINE2 } end
       ex.dispatch(ed, "bg tool")
       expect(args.l1).to.equal(nil)                     -- no address -> no bounds
       ex.dispatch(ed, "2,4bg tool")
@@ -1648,10 +1647,10 @@ describe("ex.dispatch", function()
       local ed = ed_with("a\nbb\nccc"); ed.cy, ed.cx = 2, 1
       local fired, seen_mark = {}, nil
       ed.hooks.markset = { "lvi-gmark" }
-      ed.fire_event = function(ev) fired[#fired + 1] = ev; seen_mark = ed.event_mark end
+      ed.fire_event = function(ev, _, env) fired[#fired + 1] = ev; seen_mark = env.LVI_MARK end
       expect(select(2, ex.dispatch(ed, "mark A"))).to.equal("ok")
       expect(#fired).to.equal(1); expect(fired[1]).to.equal("markset")
-      expect(seen_mark).to.equal("A")                       -- LVI_MARK would carry it
+      expect(seen_mark).to.equal("A")
       expect(ed.marks["A"]).to_not.exist()                  -- delegated, not buffer-local
     end)
     it("degrades an uppercase mark to buffer-local with no gmark hook", function()

@@ -53,8 +53,14 @@ local slurp = path.slurp
 
 -- $LVI_* values for one child only: set just before it starts, blank again as
 -- soon as it has, so no other child sees them however long this one runs.
+-- PER_CHILD lists them all: run() blanks them once at startup, since a view started
+-- from another view's child inherits that child's.
+M.PER_CHILD = { "LVI_BUSY", "LVI_EVENT", "LVI_MARK", "LVI_MARKS",
+                "LVI_LINE1", "LVI_LINE2", "LVI_COL1", "LVI_COL2", "LVI_KIND",
+                "LVI_COMPL_TOKEN", "LVI_COMPL_LINE", "LVI_COMPL_DIR", "LVI_COMPL_KIND" }
 local function set_env(env) for k, v in pairs(env or {}) do sys.setenv(k, v) end end
 local function clear_env(env) for k in pairs(env or {}) do sys.setenv(k, "") end end
+M.set_env, M.clear_env = set_env, clear_env    -- for ed.spawn_bg
 
 local function script(cmd, env)
   local p = path.tmp()
@@ -165,8 +171,8 @@ function M.attach(ed)
   -- Park the running source until cond() holds. With no source to park (the rc,
   -- startup) nothing else could run anyway, so wait on the spot.
   --
-  -- ed._silent, ed.prompt_input and ed.event_mark describe the command being
-  -- run, and other sources' commands run while this one is parked. They are put
+  -- ed._silent and ed.prompt_input describe the command being run, and other
+  -- sources' commands run while this one is parked. They are put
   -- aside here, the one place a command can be interrupted.
   function ed.sleep(cond, job)
     if cond() then return end
@@ -178,11 +184,11 @@ function M.attach(ed)
       until cond()
       return
     end
-    local silent, input, mark = ed._silent, ed.prompt_input, ed.event_mark
-    ed._silent, ed.prompt_input, ed.event_mark = nil, false, false
+    local silent, input = ed._silent, ed.prompt_input
+    ed._silent, ed.prompt_input = nil, false
     waiters[#waiters + 1] = { co = coroutine.running(), src = src, cond = cond, job = job }
     coroutine.yield()
-    ed._silent, ed.prompt_input, ed.event_mark = silent, input, mark
+    ed._silent, ed.prompt_input = silent, input
   end
 
   -- Resume every waiter whose turn has come, oldest first. Resuming one can end

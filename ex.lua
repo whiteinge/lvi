@@ -1328,6 +1328,13 @@ def("silent sil", function(ed, c)
   return p, s
 end)
 
+-- A typed range for a spawned command: $LVI_LINE1/$LVI_LINE2, nil without one.
+local function range_env(ed, c)
+  if not c.a then return nil end
+  local from, to = line_range(ed, c.a, c.b)
+  return { LVI_LINE1 = from, LVI_LINE2 = to }
+end
+
 -- :[range]bg CMD -- run a shell command detached, output discarded, WITHOUT
 -- handing over the terminal (unlike :!/:silent !, which drop out of and back
 -- into the alt screen -- a full-screen flash that is jarring when a map fires it
@@ -1340,18 +1347,10 @@ end)
 def("bg", function(ed, c)
   if c.args == "" then return "no command", "err" end
   if ed.spawn_bg then
-    if c.a then local from, to = line_range(ed, c.a, c.b); ed.spawn_bg(c.args, nil, from, to)
-    else ed.spawn_bg(c.args) end
+    ed.spawn_bg(c.args, nil, range_env(ed, c))
   end
   return "", "ok"
 end, "live")
-
--- A typed range for a spawned command: $LVI_LINE1/$LVI_LINE2, nil without one.
-local function range_env(ed, c)
-  if not c.a then return nil end
-  local from, to = line_range(ed, c.a, c.b)
-  return { LVI_LINE1 = from, LVI_LINE2 = to }
-end
 
 -- :[range]run CMD -- run a shell command and wait for it, without giving it the terminal
 -- (tmux's `run-shell`). Between :! and :bg: like :! the keys typed meanwhile wait
@@ -1843,16 +1842,13 @@ def("hooks", function(ed, c)
   return table.concat(rows, "\n"), "ok"
 end, "live")
 
--- Mirror of normal.lua's mark_event (ex must NOT require normal -- normal
--- requires ex, so that dependency runs one way only). Fires the global-mark seam
--- for an uppercase mark; returns true when a hook consumed it, false to fall back
--- to a buffer-local mark. Kept in sync with normal.lua's copy by hand.
-local function fire_mark_event(ed, event, ch)
+-- Fire the global-mark seam for an uppercase mark (normal.lua has the design);
+-- returns true when a hook consumed it, false to fall back to a buffer-local mark.
+-- Here rather than in normal.lua, which requires us.
+function M.mark_event(ed, event, ch)
   local hooks = ed.hooks and ed.hooks[event]
   if not (ed.fire_event and hooks and #hooks > 0) then return false end
-  ed.event_mark = ch
-  ed.fire_event(event)
-  ed.event_mark = false
+  ed.fire_event(event, nil, { LVI_MARK = ch })
   return true
 end
 
@@ -1884,7 +1880,7 @@ def("mark k", function(ed, c)
   if rest ~= "" and not ls then return "usage: mark {char} [LINE [COL]]", "err" end
   if ch:match("%u") then                                    -- global mark: cursor only
     if ls or c.a then return "mark " .. ch .. ": a global mark records the cursor; no line/col", "err" end
-    if fire_mark_event(ed, "markset", ch) then return "", "ok" end
+    if M.mark_event(ed, "markset", ch) then return "", "ok" end
     ed.marks[ch] = { ed.cy, ed.cx }                         -- no gmark hook: degrade to buffer-local
     return "", "ok"
   end

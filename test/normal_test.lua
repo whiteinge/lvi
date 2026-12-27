@@ -209,7 +209,7 @@ describe("normal-mode interpreter", function()
     local function with_hooks(ed)
       ed.hooks = { markset = { "lvi-gmark set" }, markjump = { "lvi-gmark go" } }
       local fired = {}
-      ed.fire_event = function(ev) fired[#fired + 1] = { ev, ed.event_mark } end
+      ed.fire_event = function(ev, _, env) fired[#fired + 1] = { ev, env.LVI_MARK } end
       return fired
     end
     it("m<A-Z> fires markset with the mark char and does NOT store a core mark", function()
@@ -218,9 +218,8 @@ describe("normal-mode interpreter", function()
       feed(ed, "jmA")                          -- global mark A on line 2
       expect(#fired).to.equal(1)
       expect(fired[1][1]).to.equal("markset")
-      expect(fired[1][2]).to.equal("A")        -- event_mark set during the fire
+      expect(fired[1][2]).to.equal("A")
       expect(ed.marks["A"]).to_not.exist()     -- uppercase bypasses ed.marks
-      expect(ed.event_mark).to.equal(false)    -- cleared afterward
     end)
     it("`<A-Z> fires markjump and leaves the cursor put (the tool moves async)", function()
       local ed = make("a\nb\nc\nd")

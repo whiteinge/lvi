@@ -214,6 +214,16 @@ describe("jobs under a view", function()
     end)
   end)
 
+  it("tells a hook its event and mark, and nobody else", function()
+    with_view("a\n", function(v)
+      local o = path.tmp(); v.tmp[1] = o
+      v(([[on markset echo "$LVI_EVENT $LVI_MARK" >%s]]):format(o), "normal mQ")
+      wait_for(function() return (read(o) or "") ~= "" end)
+      expect(read(o)).to.equal("markset Q\n")
+      expect((v('run echo "[$LVI_EVENT$LVI_MARK]"'))).to.equal("[]")
+    end)
+  end)
+
   -- The keys after the waiting command are in the funnel all the while. A request
   -- from the child must not take them for its own and wait for the keyboard.
   it("answers a child while keys are queued behind the command", function()
