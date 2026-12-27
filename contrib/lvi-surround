@@ -6,7 +6,7 @@
 # arms it and g@{motion} does the rest -- the motion picks the text, this script
 # wraps it.
 #
-# A spawn operator: g@ fires it detached (like :bg), so it reads the span from
+# g@ runs it and your keys wait until it is done. It reads the span from
 # the environment and edits back over the socket. That lets it wrap PART of a
 # line -- a charwise motion hands over byte columns, not just whole lines. The
 # edit is one call: the splice, a byte-exact cursor restore (:pos), then `fire`
@@ -42,8 +42,8 @@
 # Now `s(iw` wraps the word, `s"$` quotes to end of line, `s*ip` a paragraph.
 #
 # Operates on bytes (LC_ALL=C), so COL1/COL2 land right for multibyte text.
-# Debug: LVI_SURROUND_DEBUG=1 traces to stderr -- but g@ discards a spawn's
-# stderr, so trace by invoking it straight:
+# Debug: LVI_SURROUND_DEBUG=1 traces to stderr -- but g@ shows only
+# a failure's first line, so trace by invoking it straight:
 #     LVI_KIND=char LVI_LINE1=1 LVI_COL1=1 LVI_COL2=3 lvi-surround paren
 #
 # Spawn: operator
@@ -57,9 +57,8 @@ trace() { [ -n "$dbg" ] && echo "lvi-surround: $*" >&2; return 0; }
 
 pair=${1:?"usage: lvi-surround PAIR   (a delimiter, or a safe alias -- see -h)"}
 # The literal char and its shell-safe alias both name the same pair. Prefer the
-# alias when arming: the operatorfunc value runs through sh (os.execute), so a
-# bare ( or ` or * would be mangled -- and the spawn's error is discarded, so a
-# quoting slip fails SILENTLY. `paren` cannot. (A quoted literal works too:
+# alias when arming: the operatorfunc value runs through sh, so a bare ( or `
+# or * would be mangled. (A quoted literal works too:
 # :set operatorfunc=lvi-surround '(' -- but the alias is the no-footgun path.)
 case "$pair" in
   '('|')'|paren)        open='(' close=')' ;;

@@ -634,7 +634,7 @@ map <C-x> :.!lvi-incr -s -1<CR>      " decrement it
 " }}}
 " ---- surround & comment (g@ operators) --------------------------------- {{{
 
-" g@{motion} runs the `operatorfunc` command over the span (like :bg, but driven
+" g@{motion} runs the `operatorfunc` command over the span (like :run, but driven
 " by a motion). Each map sets operatorfunc, then presses g@, so it waits for a
 " motion -- vim's <expr>-map trick as a plain key sequence. surround takes a pair
 " (a shell-safe alias, or a quoted literal); comment auto-detects the syntax from

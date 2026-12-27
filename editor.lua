@@ -663,7 +663,7 @@ function M.run(opts)
     -- quiet about an unlintable buffer under a hook, errors when run by hand).
     sys.setenv("LVI_EVENT", ed.event_name or "")
     -- Range bounds default to empty here (the no-range state every spawn surface
-    -- re-establishes); only a ranged `:bg` overwrites them, right after this runs,
+    -- re-establishes); a ranged `:bg` or g@ overwrites them, right after this runs,
     -- so a prior ranged spawn can't leak its L1/L2 into a later rangeless child.
     -- COL1/COL2/KIND are the g@ (operatorfunc) extension: a motion-scoped span
     -- carries byte columns and a char/line kind on top of the line pair, so a
@@ -690,13 +690,9 @@ function M.run(opts)
   --
   -- It carries no job token (LVI_BUSY is blank except as a job starts): nothing
   -- waits for it, so it may wait for the view as long as it likes.
-  ed.spawn_bg = function(cmd, buf, line1, line2, col1, col2, kind)
+  ed.spawn_bg = function(cmd, buf, line1, line2)
     ed.export_context(buf)
     if line1 then sys.setenv("LVI_LINE1", line1); sys.setenv("LVI_LINE2", line2 or line1) end
-    if kind then                                    -- g@: a motion-scoped span
-      sys.setenv("LVI_KIND", kind)
-      if col1 then sys.setenv("LVI_COL1", col1); sys.setenv("LVI_COL2", col2 or col1) end
-    end
     os.execute("( trap '' HUP; " .. cmd .. " ) >/dev/null 2>&1 &")
   end
   -- Command-backed registers (`:register`): a yank/delete into the register pipes

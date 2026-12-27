@@ -2173,24 +2173,33 @@ local function apply_lines_filter(ed, opkey, total, interactive)
   end
 end
 
--- g@{motion}: hand the motion's span to the external `operatorfunc` command,
--- spawned detached like `:[range]bg` (the same mechanism, driven from a motion
--- instead of an ex address). This is the non-mutating/async-mutating sibling of
--- `!`/gq: those pipe the LINES through a filter synchronously and splice stdout
--- back; g@ exports the span as env ($LVI_LINE1/2, plus $LVI_COL1/2 and $LVI_KIND
--- for a charwise motion) and lets the tool act over the socket -- so it reaches
--- part of a line, and plugs into the :hl / hooks substrate. g@@ (doubled) is the
--- current line(s) + count, matching guu/gqq/!!. `.` repeats it (changed=true).
+-- g@{motion}: hand the motion's span to the external `operatorfunc` command. The
+-- sibling of `!`/gq: those pipe the LINES through a filter and splice stdout back;
+-- g@ exports the span as env ($LVI_LINE1/2, plus $LVI_COL1/2 and $LVI_KIND for a
+-- charwise motion) and lets the tool act over the socket -- so it reaches part of
+-- a line, and plugs into the :hl / hooks substrate. g@@ (doubled) is the current
+-- line(s) + count, matching guu/gqq/!!. `.` repeats it (changed=true).
+--
+-- Run like `:run`: the keys wait for it, as they do for every other operator. It
+-- used to be detached, and then a key typed (or replayed by a macro) before the
+-- tool got to its edit ran first: `gcj` then `dd` deleted a line and commented the
+-- two that slid into its place. `free`, since the tool edits over the socket.
+local function run_opfunc(ed, cmd, env)
+  local code, _, err = ed.exec(cmd, { free = true, env = env })
+  if code ~= 0 then
+    ed.message = "g@: " .. ex.fail_reason(err, code); ed.message_hl = "Error"
+  end
+  ed.changed = true
+end
+
 local function apply_opfunc(ed, total)
   local cmd = ed.opts.operatorfunc
   if not cmd or cmd == "" then return end        -- unarmed: a clean no-op
-  if not ed.spawn_bg then return end
   local sl, sc, tl, tc, kind, inc = read_gtarget(ed, b("@"), total)
   if not sl then return end                      -- no such target: clean no-op
   if kind == "line" then
-    ed.spawn_bg(cmd, nil, math.min(sl, tl), math.max(sl, tl), nil, nil, "line")
-    ed.changed = true
-    return
+    return run_opfunc(ed, cmd, { LVI_KIND = "line",
+      LVI_LINE1 = math.min(sl, tl), LVI_LINE2 = math.max(sl, tl) })
   end
   -- Deliver an inclusive low..high char span in byte columns -- the same contract
   -- :textobj returns (char L1 C1 L2 C2, both ends inclusive). Order the cursor and
@@ -2209,8 +2218,8 @@ local function apply_opfunc(ed, total)
     -- byte span and must not be told to cut a multibyte char in half.
     local s = line(ed, l2); c2 = math.min(disp.next_char(s, c2) - 1, math.max(1, #s))
   end
-  ed.spawn_bg(cmd, nil, l1, l2, c1, c2, "char")
-  ed.changed = true
+  run_opfunc(ed, cmd, { LVI_KIND = "char",
+    LVI_LINE1 = l1, LVI_LINE2 = l2, LVI_COL1 = c1, LVI_COL2 = c2 })
 end
 
 local operators = { [b("d")] = "d", [b("c")] = "c", [b("y")] = "y",

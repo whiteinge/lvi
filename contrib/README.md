@@ -86,7 +86,7 @@ mid-walk keeps your place rather than resetting the index to the top — and it 
 what makes `--jump` land on the next entry past the cursor rather than always the
 first.
 
-**Three spawn forms** — the reason the bindings differ:
+**Four spawn forms** — the reason the bindings differ:
 
 - `:silent !CMD` hands over the terminal (drops to and back from the alt screen).
   Use it only for tools that draw or read on their own — `lvi-open`'s picker,
@@ -101,11 +101,12 @@ first.
   (`:L1,L2bg CMD`) arrives as `$LVI_LINE1`/`$LVI_LINE2`, the non-mutating
   counterpart to a `[range]!` filter, so a tool can act on a typed line span
   without a bespoke command (`lvi-diff` moves a partial hunk this way, and
-`lvi-stagediff` stages one). The
-  `g@` operator is the same spawn driven from a *motion*: `:set operatorfunc=CMD`
-  then `g@{motion}` fires `CMD` over the span, adding `$LVI_COL1`/`$LVI_COL2` and
-  `$LVI_KIND` so a charwise operator can reach part of a line (`lvi-surround`,
-  `lvi-comment`).
+  `lvi-stagediff` stages one).
+- `g@{motion}` runs the command in `:set operatorfunc=CMD` over a motion's span. It
+  works like `:run`, so the next key acts on the result, and it exports the same
+  line range plus `$LVI_COL1`/`$LVI_COL2` and `$LVI_KIND`, so a charwise operator can
+  reach part of a line (`lvi-surround`, `lvi-comment`).
+
 Under any of them the tool can ask the view questions and wait for the answers: the
 view goes on serving its socket while the tool runs. So `lvi-tags` holds the
 terminal for its picker and still reads your unsaved text with `%p`. Send with

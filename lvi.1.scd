@@ -182,7 +182,9 @@ _operator_*i*_object_, _operator_*a*_object_
 
 *g@*
 	Hand the span of a motion or text object to the external *operatorfunc*
-	command (see *set*), spawned in the background as *:bg* does. Where *!* and
+	command (see *set*). Your keys wait for it, as they do under *:run*, so the
+	next command acts on the result. A failure shows the first line of its
+	standard error, and *Ctrl-C* cancels it. Where *!* and
 	*gq* filter the lines through a command and splice its output back, *g@*
 	exports the span through the environment and lets the tool edit over the
 	socket, so it can reach part of a line. *g@@* acts on the current line
@@ -778,8 +780,8 @@ spaces and tabs included.
 		the width per file type see *lvi-ftype*(_contrib_), and to mark what runs
 		past it, *lvi-hl-col*(_contrib_).
 	*operatorfunc*=_command_ (*opfunc*)
-		The shell command *g@*_motion_ spawns over the span (empty by default,
-		so *g@* is a no-op until set). Run detached like *:bg*, with the span in
+		The shell command *g@*_motion_ runs over the span (empty by default,
+		so *g@* is a no-op until set). Run as *:run* does, with the span in
 		the environment: *$LVI_LINE1* and *$LVI_LINE2* (the line span, always),
 		plus *$LVI_COL1*/*$LVI_COL2* (1-based byte columns, inclusive) and
 		*$LVI_KIND* (*char* or *line*) for a charwise motion. The value runs

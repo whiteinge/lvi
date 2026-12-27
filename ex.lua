@@ -187,7 +187,7 @@ local function do_set(ed, args)
   -- so a trailing `" note` never reaches here.)
   local sname, sval = args:match("^(%a+)=(.*)$")
   if sname == "fmtprg" or sname == "fp" then ed.opts.fmtprg = sval; return nil, "ok" end
-  -- operatorfunc: the shell command g@{motion} spawns over the motion's span (see
+  -- operatorfunc: the shell command g@{motion} runs over the motion's span (see
   -- normal.lua). A string value bearing spaces, so it needs its own :set line like
   -- fmtprg. Empty (`:set opfunc=`) disarms g@ back to a no-op.
   if sname == "operatorfunc" or sname == "opfunc" then ed.opts.operatorfunc = sval; return nil, "ok" end
@@ -413,6 +413,7 @@ end
 local function fail_reason(err, code)
   return err:match("%S[^\n]*") or ("exit " .. code)
 end
+M.fail_reason = fail_reason
 
 -- POSIX ex file-argument expansion. The spec: a file argument containing any
 -- of ~ { [ * ? $ " ' ` \ "shall be subjected to the process of shell

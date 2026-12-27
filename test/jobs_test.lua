@@ -223,6 +223,16 @@ describe("jobs under a view", function()
     end)
   end)
 
+  it("holds the next key until a g@ operator is done", function()
+    with_view("a\nb\nc\n", function(v)
+      v(([[set operatorfunc=sleep 0.3; %s -- "${LVI_LINE1},${LVI_LINE2}s/^/#/"]]):format(v.back))
+      v("1", "normal g@jdd")
+      expect((v("%p"))).to.equal("#b\nc")
+      v("u"); expect((v("%p"))).to.equal("#a\n#b\nc")    -- the operator is its own undo step
+      expect((v('run echo "[$LVI_LINE1$LVI_KIND]"'))).to.equal("[]")
+    end)
+  end)
+
   it("pipes registers through their backend", function()
     with_view("a\nb\n", function(v)
       local o = path.tmp(); v.tmp[1] = o
