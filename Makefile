@@ -28,8 +28,9 @@ LUAJIT_A  ?= $(shell pkg-config --variable=libdir $(LUAJIT_PC))/libluajit-5.1.a
 LUAJIT_CFLAGS ?= $(shell pkg-config --cflags $(LUAJIT_PC))
 
 APPDIR  = $(LIBDIR)/lvi
-MODULES = buffer.lua bufs.lua client.lua config.lua disp.lua editor.lua \
-          ex.lua normal.lua path.lua proto.lua render.lua sys.lua term.lua
+# Every .lua at the top level is a runtime module. A glob, not a list: a list
+# went stale silently, and only an installed lvi noticed.
+MODULES = $(wildcard *.lua)
 # Vendored runtime modules, each installed at its repo-relative path. Mirrors
 # the vendor entry in lvi's package.path (lvi:12) -- change the two together.
 VENDOR  = vendor/argparse/src/argparse.lua
