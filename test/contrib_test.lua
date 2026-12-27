@@ -2662,9 +2662,9 @@ wait
     end)
 
     -- lvi-shell.sh is sourced, not run, so these drive its functions from a
-    -- shell whose $LVI is the stub. LVI_WID set is the shell-out case (queued,
-    -- and $LVI_FILE is the only source for the current file); unset is the
-    -- live case, where the file comes back over the socket.
+    -- shell whose $LVI is the stub. The current file always comes from the view
+    -- (`:path`), LVI_WID or not: $LVI_FILE is only what was open when the shell
+    -- started.
     describe("lvi-shell.sh", function()
       -- The file declares itself zsh/bash/mksh, not POSIX sh: `lvi-mv` is not a
       -- name dash will even parse. So these run under bash, unlike every other
@@ -2680,13 +2680,14 @@ wait
         local dir = tmpdir()
         write(dir .. "/old.txt", "x\n")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = dir .. "/old.txt" }
+                      LVI_FILE = "stale" }
+        write(d .. "/path", dir .. "/old.txt" .. "\n")
         local _, ok = bash(env, "lvi-mv " .. dir .. "/new.txt")
         expect(ok).to.be.truthy()
         expect(exists(dir .. "/new.txt")).to.be(true)
         expect(exists(dir .. "/old.txt")).to.be(false)
         -- :f, not :w -- renaming must not decide to save the buffer.
-        expect(read(d .. "/log")).to.equal("f -- " .. dir .. "/new.txt\n")
+        expect(read(d .. "/log")).to.equal("path\nf -- " .. dir .. "/new.txt\n")
         cleanup(d); cleanup(dir)
       end)
 
@@ -2696,10 +2697,11 @@ wait
         write(dir .. "/doc.txt", "x\n")
         os.execute("mkdir -p '" .. dir .. "/arch'")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = dir .. "/doc.txt" }
+                      LVI_FILE = "stale" }
+        write(d .. "/path", dir .. "/doc.txt" .. "\n")
         bash(env, "lvi-mv " .. dir .. "/arch")
         expect(exists(dir .. "/arch/doc.txt")).to.be(true)
-        expect(read(d .. "/log")).to.equal("f -- " .. dir .. "/arch/doc.txt\n")
+        expect(read(d .. "/log")).to.equal("path\nf -- " .. dir .. "/arch/doc.txt\n")
         cleanup(d); cleanup(dir)
       end)
 
@@ -2708,10 +2710,11 @@ wait
         local dir = tmpdir()
         write(dir .. "/gone.txt", "x\n")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = dir .. "/gone.txt" }
+                      LVI_FILE = "stale" }
+        write(d .. "/path", dir .. "/gone.txt" .. "\n")
         bash(env, "lvi-rm")
         expect(exists(dir .. "/gone.txt")).to.be(false)
-        expect(read(d .. "/log")).to.equal("bd!\n")   -- never bare bd
+        expect(read(d .. "/log")).to.equal("path\nbd!\n")   -- never bare bd
         cleanup(d); cleanup(dir)
       end)
 
@@ -2719,22 +2722,21 @@ wait
         local d = stub({})
         local dir = tmpdir()
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = dir .. "/never-existed" }
+                      LVI_FILE = "stale" }
+        write(d .. "/path", dir .. "/never-existed" .. "\n")
         local _, ok = bash(env, "lvi-rm")
         expect(ok).to_not.be.truthy()
-        expect(read(d .. "/log")).to.equal("")
+        expect(read(d .. "/log")).to.equal("path\n")
         cleanup(d); cleanup(dir)
       end)
 
-      -- Under a shell-out lvi is frozen, so asking it for the path would block
-      -- on an editor that is blocked on us. $LVI_FILE is the only source there.
-      it("a pathless buffer under a shell-out errors without asking lvi", function()
+      it("a pathless buffer is an error", function()
         local d = stub({ path = "" })
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1", LVI_FILE = "" }
         local out, ok = bash(env, "lvi-mv /tmp/x.txt")
         expect(ok).to_not.be.truthy()
         expect(out:find("no file name", 1, true)).to.exist()
-        expect(read(d .. "/log")).to.equal("")
+        expect(read(d .. "/log")).to.equal("path\n")
         cleanup(d)
       end)
 
@@ -2760,7 +2762,8 @@ wait
         write(bin .. "/sudo", "#!/bin/sh\necho \"sudo $*\" >> " .. d .. "/sudo.log\n")
         os.execute("chmod +x '" .. bin .. "/sudo'")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = "/etc/hosts", PATH = bin }
+                      LVI_FILE = "stale", PATH = bin }
+        write(d .. "/path", "/etc/hosts" .. "\n")
         local _, ok = bash(env, "lvi-sudow")
         expect(ok).to.be.truthy()
         expect(read(d .. "/sudo.log")).to.equal("sudo -v\n")
@@ -2768,7 +2771,7 @@ wait
         -- editor's shell, so a failed write cannot reach :e! and discard the
         -- unsaved edits it was meant to save.
         expect(read(d .. "/log")).to.equal(
-          'w !sudo tee -- "$LVI_FILE" > /dev/null && "${LVI:-lvi}" -w "$LVI_WID" -d -- e! < /dev/null\n')
+          'path\nw !sudo tee -- "$LVI_FILE" > /dev/null && "${LVI:-lvi}" -w "$LVI_WID" -d -- e! < /dev/null\n')
         cleanup(d); cleanup(bin)
       end)
 
@@ -2778,24 +2781,26 @@ wait
         write(bin .. "/sudo", "#!/bin/sh\nexit 1\n")
         os.execute("chmod +x '" .. bin .. "/sudo'")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = "/etc/hosts", PATH = bin }
+                      LVI_FILE = "stale", PATH = bin }
+        write(d .. "/path", "/etc/hosts" .. "\n")
         local _, ok = bash(env, "lvi-sudow")
         expect(ok).to_not.be.truthy()
-        expect(read(d .. "/log")).to.equal("")
+        expect(read(d .. "/log")).to.equal("path\n")
         cleanup(d); cleanup(bin)
       end)
 
-      -- The bug this closes: $LVI_FILE is the path AS OPENED, so `lvi doc.txt`
-      -- puts a RELATIVE name in the environment. Resolved against a shell that
+      -- The bug this closes: `:path` is the path AS OPENED, so `lvi doc.txt`
+      -- answers with a RELATIVE name. Resolved against a shell that
       -- has cd'd, that names a different file -- and lvi-rm deleted it.
-      it("resolves a relative $LVI_FILE against lvi's cwd, not the shell's", function()
+      it("resolves a relative path against lvi's cwd, not the shell's", function()
         local d = stub({})
         local dir = tmpdir()
         os.execute("mkdir -p '" .. dir .. "/sub'")
         write(dir .. "/doc.txt", "the editor's file\n")
         write(dir .. "/sub/doc.txt", "an innocent bystander\n")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = "doc.txt", LVI_CWD = dir }
+                      LVI_FILE = "stale", LVI_CWD = dir }
+        write(d .. "/path", "doc.txt" .. "\n")
         bash(env, "cd " .. dir .. "/sub && lvi-rm")
         expect(exists(dir .. "/doc.txt")).to.be(false)        -- the right one
         expect(exists(dir .. "/sub/doc.txt")).to.be(true)     -- the bystander
@@ -2808,11 +2813,12 @@ wait
         os.execute("mkdir -p '" .. dir .. "/sub'")
         write(dir .. "/doc.txt", "x\n")
         local env = { LVI = STUB, STUB_DIR = d, LVI_WID = "w1",
-                      LVI_FILE = "doc.txt", LVI_CWD = dir }
+                      LVI_FILE = "stale", LVI_CWD = dir }
+        write(d .. "/path", "doc.txt" .. "\n")
         -- source resolved against lvi's cwd, destination against this shell's
         bash(env, "cd " .. dir .. "/sub && lvi-mv moved.txt")
         expect(exists(dir .. "/sub/moved.txt")).to.be(true)
-        expect(read(d .. "/log")).to.equal("f -- " .. dir .. "/sub/moved.txt\n")
+        expect(read(d .. "/log")).to.equal("path\nf -- " .. dir .. "/sub/moved.txt\n")
         cleanup(d); cleanup(dir)
       end)
 
@@ -2879,10 +2885,10 @@ wait
         end
       end)
 
-      -- The banner is the one thing that says what the prompt tag cannot, so
-      -- it fires exactly under a shell-out, and only when not silenced.
+      -- The banner says there is a help command, so it fires
+      -- exactly under a shell-out, and only when not silenced.
       it("the banner fires under a shell-out and LVI_SHELL_BANNER silences it", function()
-        local marker = "lvi is stopped"
+        local marker = "lvi-help  lists"
         local out = bash({ LVI = STUB, LVI_WID = "w1" }, ":", true)
         expect(out:find(marker, 1, true)).to.exist()
         local off = bash({ LVI = STUB, LVI_WID = "w1", LVI_SHELL_BANNER = "" },
