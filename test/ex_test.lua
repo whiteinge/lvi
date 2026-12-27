@@ -1140,6 +1140,17 @@ describe("ex.dispatch", function()
 
     -- The filter gets the buffer as it stands (unsaved edits included), the
     -- count, the cursor, and the prompted argument -- in that order.
+    it("textobj and motion filters get the marks in $LVI_MARKS, cleared afterwards", function()
+      local ed = ed_with("one\ntwo\nthree")
+      ed.marks = { b = { 3, 2 }, a = { 1, 3 } }
+      local probe = [[sh -c 'echo err $(printf "%s" "$LVI_MARKS" | tr "\n" ,)']]
+      local _, msg = ex.motion_target(ed, probe, 1, "")
+      expect(msg).to.equal("a 1 3,b 3 2")
+      local l1, _, l2 = ex.textobj_range(ed,
+        [[sh -c 'printf "%s\n" "$LVI_MARKS" | awk "{ l[NR] = \$2 } END { print \"line\", l[1], l[2] }"']], true, "m")
+      expect(l1).to.equal(1); expect(l2).to.equal(3)
+      expect(os.getenv("LVI_MARKS")).to.equal("")
+    end)
     it("ex.motion_target hands the filter the buffer, count, cursor and argument", function()
       local ed = ed_with("alpha\nbeta\n")
       ed.cy, ed.cx = 2, 3

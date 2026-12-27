@@ -704,6 +704,28 @@ local function delegate_ex(ed, line)
   return do_ex(ed, line)
 end
 
+-- Run a :textobj/:motion filter and return its stdout. The view's marks go along
+-- in $LVI_MARKS, one "MARK LINE COL" per line, sorted by name (the shape of
+-- `:marks` minus the text). A filter runs while the editor is blocked on it, so it
+-- cannot ask for them over the socket the way a :bg tool can: whatever it may need
+-- has to be handed over, like the cursor. Every set mark is passed, ` ' and .
+-- included; which ones matter is the tool's policy. Cleared afterwards so a later
+-- child never reads stale positions.
+local function run_filter(ed, full)
+  local ms = {}
+  for m, p in pairs(ed.marks) do ms[#ms + 1] = ("%s %d %d"):format(m, p[1], p[2]) end
+  table.sort(ms)
+  sys.setenv("LVI_MARKS", table.concat(ms, "\n"))
+  local out = ed.blocking(function()
+    local p = io.popen(full, "r")
+    local o = p and p:read("*a") or ""
+    if p then p:close() end
+    return o
+  end)
+  sys.setenv("LVI_MARKS", "")
+  return out
+end
+
 -- Custom text objects (`:textobj KEY CMD`). The normal-mode dispatch calls this
 -- when an operator meets `i`/`a` + a KEY that has no builtin object: we shell out
 -- SYNCHRONOUSLY -- the same discipline as do_ex, and the same latency profile as
@@ -715,6 +737,7 @@ end
 --   tmpfile   the current buffer's text (unsaved edits included), private temp
 --   i|a       inner vs "a"/around
 --   line col  the cursor, 1-based (line) and 1-based byte column
+-- with the marks in $LVI_MARKS (run_filter above).
 -- It prints ONE line to stdout, then exits:
 --   char L1 C1 L2 C2   a charwise range, 1-based, byte columns, inclusive of both ends
 --   line L1 L2         a linewise range (whole lines L1..L2)
@@ -729,12 +752,7 @@ function M.textobj_range(ed, cmd, around, key)
   -- holds the terminal in raw mode on the alternate screen, so a filter's
   -- diagnostics would land in the middle of the text.
   local full = ("%s '%s' %s %d %d 2>/dev/null"):format(cmd, tmp, around and "a" or "i", ed.cy, ed.cx)
-  local out = ed.blocking(function()
-    local p = io.popen(full, "r")
-    local o = p and p:read("*a") or ""
-    if p then p:close() end
-    return o
-  end)
+  local out = run_filter(ed, full)
   os.remove(tmp)
   local kind, rest = out:match("^%s*(%a+)%s+(.-)%s*$")
   if kind == "char" then
@@ -759,7 +777,8 @@ end
 --   line col  the cursor, 1-based (line) and 1-based byte column
 --   arg       the prompted argument (a search pattern), "" for a key that does
 --             not prompt. $LVI_SOCK and $LVI_WID are in the environment (static
---             per view) if the tool wants to keep state or call back; the rest of
+--             per view) if the tool wants to keep state or call back, and
+--             $LVI_MARKS holds the marks (run_filter above); the rest of
 --             the $LVI_* set is refreshed only for spawned hooks, so position
 --             comes from argv, not the environment.
 -- It prints ONE line to stdout, then exits:
@@ -781,12 +800,7 @@ function M.motion_target(ed, cmd, count, arg)
   wf:write(ed.buf:text()); wf:close()
   local full = ("%s %s %d %d %d %s 2>/dev/null"):format(
                  cmd, sys.shq(tmp), count or 1, ed.cy, ed.cx, sys.shq(arg or ""))
-  local out = ed.blocking(function()
-    local p = io.popen(full, "r")
-    local o = p and p:read("*a") or ""
-    if p then p:close() end
-    return o
-  end)
+  local out = run_filter(ed, full)
   os.remove(tmp)
   local kind, rest = out:match("^%s*(%a+)%s+(.-)%s*$")
   if kind == "char" then

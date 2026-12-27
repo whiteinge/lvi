@@ -902,7 +902,8 @@ spaces and tabs included.
 	is invoked *cmd TMPFILE i|a LINE COL* (buffer text in a private temp file,
 	cursor 1-based in bytes) and prints one line: *char L1 C1 L2 C2* for a
 	charwise inclusive byte range, *line L1 L2* for whole lines, or nothing for
-	no object. *contrib/lvi-textobj-tag* implements HTML *it*/*at* this way,
+	no object. The view's marks are in *LVI_MARKS* (see *ENVIRONMENT*).
+	*contrib/lvi-textobj-tag* implements HTML *it*/*at* this way,
 	teaching lvi no HTML; see *contrib/README.md*.
 
 *motion* _key_ [*prompt*] [_cmd_]
@@ -922,8 +923,8 @@ spaces and tabs included.
 	(*contrib/lvi-search --motion --word* for *\**) and gets an empty argument.
 
 	It is invoked *cmd TMPFILE COUNT LINE COL ARG* (buffer text in a private temp
-	file, cursor 1-based in bytes, _ARG_ the prompted line or empty) and prints
-	one line:
+	file, cursor 1-based in bytes, _ARG_ the prompted line or empty), with the
+	view's marks in *LVI_MARKS*, and prints one line:
 
 	- *char L C* -- a charwise target, byte column. Exclusive, like vi's search,
 	  so *d/*_pat_ stops before the match; a trailing *incl* makes it inclusive.
@@ -1785,6 +1786,13 @@ set -- every binding, theme, and variant -- and each tool's *-h* (or
 	The line typed at a *:prompt*, while the command that prompt is running
 	runs; empty for every other child. The command names it (*"$LVI_INPUT"*);
 	the text is never part of the command line lvi parsed.
+
+*LVI_MARKS*
+	Every mark set in the current buffer, one per line as _mark_ _line_ _col_
+	(both 1-based, _col_ in bytes), while a *textobj* or *motion* command runs;
+	empty for every other child. The editor is blocked on those commands, so
+	they cannot ask for *:marks* over the socket. Uppercase marks owned by an
+	*on markset* tool are not in it.
 
 *LVI_COMPL_TOKEN*, *LVI_COMPL_LINE*, *LVI_COMPL_DIR*, *LVI_COMPL_KIND*
 	The completion context, set only for the *on complete* command (see
