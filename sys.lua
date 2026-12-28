@@ -81,7 +81,7 @@ int   accept(int sockfd, void *addr, socklen_t *addrlen);
 int   connect(int sockfd, const void *addr, socklen_t addrlen);
 
 struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
-int   ioctl(int fd, unsigned long request, void *arg);
+int   ioctl(int fd, unsigned long request, ...);  /* variadic: arm64 macOS passes those differently */
 int   fcntl(int fd, int cmd, ...);
 ]]
 
@@ -154,7 +154,7 @@ function M.suspend() C.raise(SIGTSTP) end
 local TIOCGWINSZ = (ffi.os == "Linux") and 0x5413 or 0x40087468
 function M.winsize(fd)
   local ws = ffi.new("struct winsize")
-  if C.ioctl(fd or 1, TIOCGWINSZ, ws) ~= 0 then return nil end
+  if C.ioctl(fd or 1, TIOCGWINSZ, ffi.cast("void *", ws)) ~= 0 then return nil end
   return ws.ws_row, ws.ws_col
 end
 function M.unlink(path) return C.unlink(path) == 0 end
