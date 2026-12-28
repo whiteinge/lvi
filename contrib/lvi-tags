@@ -9,17 +9,11 @@
 # directly (see contrib/README.md for why no readtags).
 #
 # SYNOPSIS
-#   map \t :wbuf<CR>:silent !lvi-tags<CR>   bind it inside lvi (keep the :wbuf)
-#   lvi-tags -w auto|WID                    run from another terminal
+#   map \t :silent !lvi-tags<CR>   bind it inside lvi
+#   lvi-tags -w auto|WID           run from another terminal
 #
-# GETTING THE BUFFER. A picker needs the terminal, so the map runs under
-# `:silent !`, which freezes lvi's event loop while we hold the tty -- a `%p`
-# read back over the socket would deadlock. So the map dumps the buffer FIRST
-# with lvi's `:wbuf` (writes $LVI_BUFFER), then hands us the tty; we read that
-# file ($LVI_TAGS_DUMP overrides, else $LVI_BUFFER). Keep the :wbuf prefix, or
-# the picker tags a stale snapshot -- possibly of a different buffer. Run from
-# another terminal (-w WID), lvi is not frozen and $LVI_BUFFER is unset, so we
-# read `%p` live over the socket instead.
+# It tags the LIVE buffer, read over the socket, so unsaved definitions are in the
+# list. $LVI_TAGS_DUMP names a file to tag instead.
 #
 # LANGUAGE DETECTION. ctags can't read a pipe and the dump file's name has no
 # useful extension, so we copy the content into a temp file named with the
@@ -28,16 +22,15 @@
 #
 # Each row shows the tag's definition line (ctags' search pattern), which makes
 # the list read like an outline; rows sort by line number (`--fields=+n`) to keep
-# file order. The jump uses --detach (fire-and-forget -- a synchronous reply would
-# deadlock while lvi is frozen on us).
+# file order. The jump uses --detach, since nothing here needs its reply.
 #
 # Config: LVI (client, default `lvi`), LVI_PICKER (fzf/fzy/sk, default fzf; may carry flags),
 # LVI_CTAGS (ctags binary, default `ctags`; wants Universal Ctags), LVI_TAGS_DUMP
-# (buffer-snapshot file to read instead of $LVI_BUFFER/%p). Needs ctags and a
-# picker on PATH. Run from inside lvi ($LVI_WID/$LVI_FILE/$LVI_BUFFER exported);
+# (file to tag instead of the live buffer). Needs ctags and a
+# picker on PATH. Run from inside lvi ($LVI_WID/$LVI_FILE exported);
 # from elsewhere pass -w and cd to the tree.
 #
-# Spawn: wbuf
+# Spawn: tty
 
 # -h/--help: print this script's header comment (its full reference), then exit.
 case ${1:-} in -h|--help) exec awk 'NR==1&&/^#!/{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;; esac
@@ -57,10 +50,7 @@ file=${LVI_FILE:-$("$LVI" -w "$target" -- path)}
 [ -n "$file" ] || die "buffer has no file name (need it to detect the language)"
 
 # Get the buffer's text into a temp file named like the buffer, so ctags detects
-# the language from the name (and the shebang/modeline in the content). Prefer a
-# snapshot the binding already dumped ($LVI_TAGS_DUMP, else $LVI_BUFFER from
-# :wbuf) -- reading %p while frozen under :silent ! would deadlock. With neither
-# (run externally with -w), lvi is live, so read %p over the socket.
+# the language from the name (and the shebang/modeline in the content).
 # The snapshot carries buffer text, so it lives beside the socket in lvi's
 # private per-uid dir when we can name it, not in shared /tmp.
 sockdir=${LVI_SOCK%/*}
@@ -71,7 +61,7 @@ fi
 tmpd=$(mktemp -d "$sockdir/lvi-tags.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$tmpd"' EXIT INT TERM
 tmpf="$tmpd/$(basename "$file")"
-dump=${LVI_TAGS_DUMP:-$LVI_BUFFER}
+dump=${LVI_TAGS_DUMP:-}
 if [ -n "$dump" ] && [ -f "$dump" ]; then
   cp "$dump" "$tmpf" || die "could not read buffer snapshot $dump"
 else

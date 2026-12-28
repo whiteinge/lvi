@@ -27,10 +27,8 @@
 # switch, never re-closes what you opened. NEW folds arrive CLOSED; open them with
 # zo/zR, or bind zR to reveal-all.
 #
-# Bind it inside lvi (WID comes from $LVI_WID). It reads the buffer, so it can't
-# run in the foreground of a `:silent !` -- that freezes lvi's event loop while
-# the child waits on the socket (deadlock). Use `:bg` (detached, no tty handover),
-# or let it self-background a --worker. In ~/.lvirc:
+# Bind it inside lvi (WID comes from $LVI_WID) with `:bg`, since it needs no
+# terminal. In ~/.lvirc:
 #
 #     hi Folded fg=cyan italic          " optional: theme the summary bar
 #     map zx :bg lvi-fold<CR>           " (re)fold by marker
@@ -43,8 +41,7 @@
 # Config (env): LVI (client, default `lvi`), LVI_FOLD_MARKER (open,close pair,
 # default "{{{,}}}"), LVI_FOLD_MINLINES (skip folds smaller than this many lines,
 # default 2), LVI_FOLD_MANHEAD (man-mode heading regex, default "^[A-Z][A-Z ]*$"),
-# LVI_FOLD_MANKEEP (man-mode headings to leave unfolded, default NAME/SYNOPSIS),
-# LVI_FOLD_DEBUG (a file to capture the worker's output).
+# LVI_FOLD_MANKEEP (man-mode headings to leave unfolded, default NAME/SYNOPSIS).
 #
 # Spawn: bg
 
@@ -56,23 +53,13 @@ MINLINES=${LVI_FOLD_MINLINES:-2}
 MANHEAD=${LVI_FOLD_MANHEAD:-'^[A-Z][A-Z ]*$'}
 MANKEEP=${LVI_FOLD_MANKEEP:-'^(NAME|SYNOPSIS) *$'}
 
-worker=; [ "$1" = "--worker" ] && { worker=1; shift; }
 want_wid=; [ "$1" = "-w" ] && { want_wid=$2; shift 2; }
 mode=${1:-marker}
 case "$mode" in marker|indent|man) ;;
   *) echo "lvi-fold: unknown MODE '$mode' (marker|indent|man)" >&2; exit 2 ;;
 esac
 target=${want_wid:-${LVI_WID:-auto}}
-wflag=; [ -n "$want_wid" ] && wflag="-w $want_wid"
 
-# Detach the buffer-reading half; return at once so lvi's loop resumes and can
-# service the worker's socket traffic (same discipline as lvi-search).
-if [ -z "$worker" ]; then
-  ( "$0" --worker $wflag "$mode" >"${LVI_FOLD_DEBUG:-/dev/null}" 2>&1 & )
-  exit 0
-fi
-
-# --- worker ------------------------------------------------------------------
 open=${MARKER%,*}
 close=${MARKER#*,}
 

@@ -196,8 +196,7 @@ end
 -- reads fresh from the `read` command instead of ed.regs. This is the clipboard
 -- seam -- `register + read wl-paste write wl-copy` makes "+ the system clipboard
 -- -- but the core learns nothing about clipboards: which command is pure config,
--- and any register name can be backed. The shell-out is injected (ed.reg_read /
--- ed.reg_write, absent headless), so this module stays pure/testable.
+-- and any register name can be backed.
 local set_reg = ex.set_reg   -- one implementation, shared with ex.lua's :d (M.set_reg there)
 -- Deletes and changes route through set_del_reg instead, which layers vi's
 -- numbered ("1.."9) and small-delete ("-) bookkeeping on top of set_reg; yanks
@@ -222,8 +221,8 @@ end
 
 local function get_reg(ed, name)
   if name and name:match("%u") then name = name:lower() end  -- "Ap reads buffer a (append is a write-side distinction)
-  local be = name and ed.reg_backends[name]
-  if be and be.read and ed.reg_read then return reg_from_clip(ed.reg_read(be.read)) end
+  local clip = name and ex.reg_read(ed, name)
+  if clip then return reg_from_clip(clip) end
   return ed.regs[name or '"']
 end
 
@@ -1033,14 +1032,7 @@ end
 -- so it never silently no-ops. jump returns the cursor unmoved (the tool moves
 -- asynchronously), so do_motion records no jumplist entry for it. Returns true
 -- when the event was fired (the caller then does nothing more).
-local function mark_event(ed, event, ch)
-  local hooks = ed.hooks and ed.hooks[event]
-  if not (ed.fire_event and hooks and #hooks > 0) then return false end
-  ed.event_mark = ch
-  ed.fire_event(event)          -- synchronous: spawns detached children with $LVI_MARK set
-  ed.event_mark = false
-  return true
-end
+local mark_event = ex.mark_event
 
 local motions = {
   [b("h")] = { kind = "char", move = function(ed, n)
@@ -2173,24 +2165,33 @@ local function apply_lines_filter(ed, opkey, total, interactive)
   end
 end
 
--- g@{motion}: hand the motion's span to the external `operatorfunc` command,
--- spawned detached like `:[range]bg` (the same mechanism, driven from a motion
--- instead of an ex address). This is the non-mutating/async-mutating sibling of
--- `!`/gq: those pipe the LINES through a filter synchronously and splice stdout
--- back; g@ exports the span as env ($LVI_LINE1/2, plus $LVI_COL1/2 and $LVI_KIND
--- for a charwise motion) and lets the tool act over the socket -- so it reaches
--- part of a line, and plugs into the :hl / hooks substrate. g@@ (doubled) is the
--- current line(s) + count, matching guu/gqq/!!. `.` repeats it (changed=true).
+-- g@{motion}: hand the motion's span to the external `operatorfunc` command. The
+-- sibling of `!`/gq: those pipe the LINES through a filter and splice stdout back;
+-- g@ exports the span as env ($LVI_LINE1/2, plus $LVI_COL1/2 and $LVI_KIND for a
+-- charwise motion) and lets the tool act over the socket -- so it reaches part of
+-- a line, and plugs into the :hl / hooks substrate. g@@ (doubled) is the current
+-- line(s) + count, matching guu/gqq/!!. `.` repeats it (changed=true).
+--
+-- Run like `:run`: the keys wait for it, as they do for every other operator. It
+-- used to be detached, and then a key typed (or replayed by a macro) before the
+-- tool got to its edit ran first: `gcj` then `dd` deleted a line and commented the
+-- two that slid into its place. `free`, since the tool edits over the socket.
+local function run_opfunc(ed, cmd, env)
+  local code, _, err = ed.exec(cmd, { free = true, env = env })
+  if code ~= 0 then
+    ed.message = "g@: " .. ex.fail_reason(err, code); ed.message_hl = "Error"
+  end
+  ed.changed = true
+end
+
 local function apply_opfunc(ed, total)
   local cmd = ed.opts.operatorfunc
   if not cmd or cmd == "" then return end        -- unarmed: a clean no-op
-  if not ed.spawn_bg then return end
   local sl, sc, tl, tc, kind, inc = read_gtarget(ed, b("@"), total)
   if not sl then return end                      -- no such target: clean no-op
   if kind == "line" then
-    ed.spawn_bg(cmd, nil, math.min(sl, tl), math.max(sl, tl), nil, nil, "line")
-    ed.changed = true
-    return
+    return run_opfunc(ed, cmd, { LVI_KIND = "line",
+      LVI_LINE1 = math.min(sl, tl), LVI_LINE2 = math.max(sl, tl) })
   end
   -- Deliver an inclusive low..high char span in byte columns -- the same contract
   -- :textobj returns (char L1 C1 L2 C2, both ends inclusive). Order the cursor and
@@ -2209,8 +2210,8 @@ local function apply_opfunc(ed, total)
     -- byte span and must not be told to cut a multibyte char in half.
     local s = line(ed, l2); c2 = math.min(disp.next_char(s, c2) - 1, math.max(1, #s))
   end
-  ed.spawn_bg(cmd, nil, l1, l2, c1, c2, "char")
-  ed.changed = true
+  run_opfunc(ed, cmd, { LVI_KIND = "char",
+    LVI_LINE1 = l1, LVI_LINE2 = l2, LVI_COL1 = c1, LVI_COL2 = c2 })
 end
 
 local operators = { [b("d")] = "d", [b("c")] = "c", [b("y")] = "y",
@@ -2234,7 +2235,7 @@ local function command(ed)
   -- half-consumed grammar: a socket command may safely inject keys or close an
   -- undo group here. Every other park (awaiting an operator's motion, insert
   -- mode, a prompt) is mid-command, and the driver defers socket keys until we
-  -- are back (editor.lua's flush_deferred).
+  -- are back (jobs.lua's await_keyboard).
   ed.at_boundary = true
   local k = first_key(ed)                    -- parks here; prior message stays visible
   ed.at_boundary = false

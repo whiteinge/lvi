@@ -29,9 +29,9 @@
 # you quit the diff, and the prompt reads the two names on the status line:
 #     map \dr :prompt regs: bg lvi-diffregs "$LVI_INPUT"<CR>
 #
-# Any spawn form works. Under `:!`, `:silent !` or a `:sh` shell, lvi is frozen
-# until we exit, so a socket read would deadlock; there the script re-runs
-# itself detached and returns at once, the way lvi-highlight's worker does.
+# Any spawn form works. Under `:!`, `:silent !` or a `:sh` shell we would hold the
+# terminal until you quit the diff, so there the script re-runs itself detached
+# and returns at once.
 # Errors (an empty register, no tmux) come back to the view as a `:msge` either
 # way, since `:bg` and the detached copy discard their output.
 #
@@ -80,8 +80,8 @@ if [ "$DIFF" = lvi-diff ] && [ -z "$TMUX" ]; then
   fail "lvi-diff opens a tmux window -- run lvi inside tmux"
 fi
 
-# A child of a frozen lvi holds the terminal ($LVI_WID set and stderr a tty), so
-# hand off to a detached copy before the first socket read. Its stderr is not a
+# Holding lvi's terminal ($LVI_WID set and stderr a tty) for as long as the diff
+# is open would lock you out of the view, so hand off to a detached copy. Its stderr is not a
 # tty, so the copy runs straight through. Stdin goes too: lvi's tty must not
 # reach a process that outlives the handover.
 if [ -t 2 ] && [ -n "${LVI_WID:-}" ]; then

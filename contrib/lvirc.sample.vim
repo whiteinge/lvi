@@ -283,15 +283,14 @@ map \yy :silent !lvi-yankring pick<CR>     " or pick any entry through $LVI_PICK
 " ---- open files and buffers -------------------------------------------- {{{
 
 " lvi-open fuzzy-picks a file ($LVI_PICKER, default fzf) and opens it with :e
-" over the socket. It needs the picker's tty (:silent !), which freezes lvi; the
-" chosen file lands when lvi resumes. \f = find (the open leaf).
+" over the socket. The picker needs the terminal, so it runs under
+" :silent !. \f = find (the open leaf).
 map \f :silent !lvi-open<CR>
 
 " lvi-buf is the same picker over :ls -- the buffers already open, rather than
 " files on disk. bn/bp skip scratch buffers, so this is the way to a man page or
-" a :cmdwin, and the way to the fourth file without three bn's. It reads the
-" listing from $LVI_BUFS (exported to every child), since the frozen picker can't
-" ask for :ls over the socket. \b = buffers (the switch leaf).
+" a :cmdwin, and the way to the fourth file without three bn's.
+" \b = buffers (the switch leaf).
 map \b :silent !lvi-buf<CR>
 
 " lvi-cmd is that picker turned on the config itself: every binding in this file
@@ -305,25 +304,22 @@ map \c :silent !lvi-cmd<CR>
 " }}}
 " ---- tags -------------------------------------------------------------- {{{
 
-" tags MENU (\t). Both tools need the picker's tty (:silent !), which freezes
-" lvi, so neither can read the buffer back over the socket -- :wbuf snapshots it
-" to $LVI_BUFFER first and the frozen picker reads that. (See `Shelling out` in
-" lvi.1.scd.) Keep the :wbuf on both.
+" tags MENU (\t). Both tools open a picker, so both run under :silent !.
 "
 " lvi-tags lists THIS FILE's ctags tags in file order and jumps to the one you
 " choose -- a jump-to-symbol and a file outline in one key. It tags the live
 " buffer, your unsaved edits included, and never reads a `tags` file.
-map \tt :wbuf<CR>:silent !lvi-tags<CR>
+map \tt :silent !lvi-tags<CR>
 
 " lvi-tagfile is the other half: vi's :tag, over the project's `tags` file,
 " found by walking up from the file you are in, then from the cwd. \tp browses
 " every tag ctags indexed; \tj jumps to the one under the cursor, which is
 " Ctrl-] for anyone without a language server (rebind <C-]> below to it if that
-" is you). A pattern address is re-found in the :wbuf snapshot when it points
-" into this buffer, so a jump inside a file you have been editing still lands
+" is you). A pattern address is re-found in the live buffer when it points
+" into it, so a jump inside a file you have been editing still lands
 " on the definition.
-map \tp :wbuf<CR>:silent !lvi-tagfile<CR>
-map \tj :wbuf<CR>:silent !lvi-tagfile -c<CR>
+map \tp :silent !lvi-tagfile<CR>
+map \tj :silent !lvi-tagfile -c<CR>
 
 " }}}
 " ---- language server (def / refs) --------------------------------------- {{{
@@ -393,14 +389,14 @@ hi gitchanges-cur fg=black bg=green            " the hunk you are standing in
 map \gp :bg lvi-stagediff<CR>                  " "git add -p" the current file
 "
 " Blame is a lookup you read and leave, so it gets the terminal and a pager, not
-" a tool. :wbuf plus --contents blames the live buffer, unsaved edits and all, so
+" a tool. %p piped to --contents blames the live buffer, unsaved edits and all, so
 " $LVI_LINE lands on the right row (an unsaved line reads `00000000 External
 " file`). The cd lets it work when lvi was started outside the repo. Jumping to a
 " line is pager-specific: `+Ng` is less's (-j.5 centers it). \gB shows the commit
 " that last touched the cursor's line; on an unsaved line there is none, and git
 " says so.
-map \gb :wbuf<CR>:!cd "$(dirname -- "$LVI_FILE")" && git blame --contents "$LVI_BUFFER" -- "${LVI_FILE##*/}" | less -j.5 +"$LVI_LINE"g<CR>
-map \gB :wbuf<CR>:!cd "$(dirname -- "$LVI_FILE")" && git show $(git blame --porcelain --contents "$LVI_BUFFER" -L "$LVI_LINE,+1" -- "${LVI_FILE##*/}" | sed 1q | cut -d' ' -f1)<CR>
+map \gb :!cd "$(dirname -- "$LVI_FILE")" && lvi -w "$LVI_WID" -- %p | git blame --contents - -- "${LVI_FILE##*/}" | less -j.5 +"$LVI_LINE"g<CR>
+map \gB :!cd "$(dirname -- "$LVI_FILE")" && git show $(lvi -w "$LVI_WID" -- %p | git blame --porcelain --contents - -L "$LVI_LINE,+1" -- "${LVI_FILE##*/}" | sed 1q | cut -d' ' -f1)<CR>
 
 " }}}
 " ---- the left margin --------------------------------------------------- {{{
@@ -479,10 +475,9 @@ hi spellbad-cur underline bold pri=21     " ...and the one you are standing on
 " centered on the cursor line: exact byte notation, including what the
 " overlay can't style (a stray CR, zero-width characters). The toggle
 " installs its own change/bufenter hooks once per view, so do NOT add them
-" here. The `:wbuf` in the \ip map snapshots the buffer first: a `:silent !`
-" child can't read the socket (see the lvi-invis header).
+" here.
 map \ii :bg lvi-invis<CR>              " toggle the overlay
-map \ip :wbuf<CR>:silent !lvi-invis page<CR>   " exact bytes in less
+map \ip :silent !lvi-invis page<CR>   " exact bytes in less
 hi invistab   bg=236 pri=15            " theme the groups (un-themed = invisible);
 hi invistrail bg=88  pri=15            " pri lifts the marks above syntax and
 hi invisnbsp  bg=130 pri=15            " list paint, or they lose the cell
@@ -496,7 +491,7 @@ hi invisnbsp  bg=130 pri=15            " list paint, or they lose the cell
 " reverts the whole format, and an already-formatted buffer is untouched.
 " Format, then :w (an `on write` format would re-dirty the buffer after every
 " save, so there is deliberately no hook here). \= mirrors vim's = operator.
-map \= :bg lvi-fmt<CR>
+map \= :run lvi-fmt<CR>
 "
 " That is CODE formatting. For PROSE, gq reflows a motion/text object through the
 " `fmtprg` option (default fmt(1)); gqip reflows a paragraph, gqq the line. fmtprg
@@ -639,7 +634,7 @@ map <C-x> :.!lvi-incr -s -1<CR>      " decrement it
 " }}}
 " ---- surround & comment (g@ operators) --------------------------------- {{{
 
-" g@{motion} runs the `operatorfunc` command over the span (like :bg, but driven
+" g@{motion} runs the `operatorfunc` command over the span (like :run, but driven
 " by a motion). Each map sets operatorfunc, then presses g@, so it waits for a
 " motion -- vim's <expr>-map trick as a plain key sequence. surround takes a pair
 " (a shell-safe alias, or a quoted literal); comment auto-detects the syntax from

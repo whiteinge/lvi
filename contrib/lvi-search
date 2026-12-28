@@ -55,12 +55,10 @@
 # to ask at.
 #
 # TWO INVOCATION STYLES, TWO SPAWN DISCIPLINES -- the one thing to know before
-# editing. The list half is a self-backgrounding socket client: reading the
-# buffer from a `:silent !` child would deadlock, since lvi's loop is frozen
-# waiting on that child, so it double-forks a worker and returns at once. The
-# motion half must do neither. The editor blocks on our stdout, so backgrounding
-# loses the answer, and a socket call deadlocks for the same reason in reverse:
-# nothing is servicing the socket while we run. `--motion` therefore has to be
+# editing. The list half is an ordinary socket client: it reads the buffer with
+# `%p` and pushes a list, so run it `:bg`. The motion half is a filter. The editor
+# is waiting for its stdout, so it must not background itself, and it is handed
+# the buffer as a file rather than asking for it. `--motion` therefore has to be
 # the FIRST argument, and it switches the whole program -- argv shape, output,
 # error reporting. The two halves share only the helpers above the dispatch, all
 # of which are pure.
@@ -113,9 +111,8 @@
 # matched -- whole-word-ness and the resolved case folding travel with the
 # pattern -- so `--last` repeats the search exactly as it was made, whatever the
 # case policy has done since. An empty ARG reuses it too, so a bare `/<CR>`
-# repeats the last search the way vi's does. The list shape writes it in the
-# FOREGROUND, before the worker forks, so a `d/` pressed immediately after cannot
-# race it. A search driven from another terminal (`-w`) has no $LVI_SOCK of its
+# repeats the last search the way vi's does. The list shape writes it
+# first, before it reads the buffer, so a `d/` pressed soon after finds it. A search driven from another terminal (`-w`) has no $LVI_SOCK of its
 # own and so leaves the store alone.
 #
 # Case: -i forces case-insensitive; LVI_SEARCH_CASE picks the default policy --
@@ -136,9 +133,9 @@
 # shape reads `$LVI_CWORD`, the motion shape reads it off TMPFILE itself. The
 # boundary test is the backend's.
 #
-# Config: LVI (client, default `lvi`), LVI_SEARCH_CASE (sensitive|ignore|smart),
-# LVI_SEARCH_DEBUG (capture worker stderr). Needs lvi-bre-locate on PATH, and
-# lvi-list for the list shape (the motion shape needs neither it nor the socket).
+# Config: LVI (client, default `lvi`), LVI_SEARCH_CASE (sensitive|ignore|smart).
+# Needs lvi-bre-locate on PATH, and lvi-list for the list shape (the motion shape
+# needs neither it nor the socket).
 #
 # Spawn: bg
 
@@ -146,7 +143,7 @@
 case ${1:-} in -h|--help) exec awk 'NR==1&&/^#!/{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;; esac
 LVI=${LVI:-lvi}
 
-worker= want_wid= icase= back= word= last= pat= fromstore=
+want_wid= icase= back= word= last= pat= fromstore=
 
 # ---- the shared pattern store ------------------------------------------------
 # Three fields: whole-word-ness, the RESOLVED case folding, then the pattern
@@ -252,7 +249,6 @@ fi
 # ---- the list shape ----------------------------------------------------------
 while [ $# -gt 0 ]; do
   case $1 in
-    --worker) worker=1; shift ;;
     -w) want_wid=${2:-}; [ -n "$want_wid" ] || { echo "lvi-search: -w needs auto|WID" >&2; exit 2; }; shift 2 ;;
     -i) icase=1; shift ;;
     -b) back=1; shift ;;
@@ -268,49 +264,34 @@ wflag=; [ -n "$want_wid" ] && wflag="-w $want_wid"
 dir=/; seed=--at-cursor;      step=next
 [ -n "$back" ] && { dir='?'; seed=--at-cursor-back; step=prev; }
 
-# A notice with no tty to print on and a loop that may be frozen: background it,
-# so this is safe from a `:silent !` child as well as a `:bg` one.
-notify() { ( "$LVI" -w "$target" --detach -- "$@" >/dev/null 2>&1 & ) ; }
+notify() { "$LVI" -w "$target" --detach -- "$@" >/dev/null 2>&1; }
 
-# Resolve the pattern in the FOREGROUND -- this is where the tty is (`:!` handed
-# it to us) and where the store write has to happen, before the worker forks.
-if [ -z "$worker" ]; then
-  if [ -n "$word" ]; then
-    pat=${LVI_CWORD:-}
-    [ -n "$pat" ] || { notify "msge no word under the cursor"; exit 0; }
-    resolve_case "$pat"
-  elif [ -n "$last" ]; then
-    store_get || { notify "msge no previous search"; exit 0; }
-  else
-    # A pattern typed at a shell (or under the older `:silent !` binding, where
-    # `:!` hands over the terminal). The test is stderr, NOT stdin: `:bg`
-    # redirects only the output, so the editor's raw-mode tty is still on stdin
-    # and a `read` here would eat the keys being typed AT the editor. With no
-    # terminal to ask on there is nothing to ask -- the map's `:prompt` already
-    # did, and its answer is what we were handed.
-    if [ -z "$pat" ] && [ -t 2 ] && [ -t 0 ]; then
-      printf '%s' "$dir" >&2                      # prompt with the key you pressed
-      IFS= read -r pat || exit 0
-    fi
-    if [ -z "$pat" ]; then
-      store_get || exit 0                         # bare `/<CR>`: vi repeats the
-    else                                          # last search, and so do we
-      resolve_case "$pat"
-    fi
+# Resolve the pattern, and store it before anything slow happens.
+if [ -n "$word" ]; then
+  pat=${LVI_CWORD:-}
+  [ -n "$pat" ] || { notify "msge no word under the cursor"; exit 0; }
+  resolve_case "$pat"
+elif [ -n "$last" ]; then
+  store_get || { notify "msge no previous search"; exit 0; }
+else
+  # A pattern typed at a shell (or under the older `:silent !` binding, where
+  # `:!` hands over the terminal). The test is stderr, NOT stdin: `:bg`
+  # redirects only the output, so the editor's raw-mode tty is still on stdin
+  # and a `read` here would eat the keys being typed AT the editor. With no
+  # terminal to ask on there is nothing to ask -- the map's `:prompt` already
+  # did, and its answer is what we were handed.
+  if [ -z "$pat" ] && [ -t 2 ] && [ -t 0 ]; then
+    printf '%s' "$dir" >&2                      # prompt with the key you pressed
+    IFS= read -r pat || exit 0
   fi
-  # Before the fork: a `d/` pressed the instant this returns must not race the
-  # worker for the store (see THE LAST PATTERN).
-  [ -z "$fromstore" ] && store_put "$word" "$icase" "$pat"
-
-  # Detach the buffer-reading half; return at once so lvi's loop resumes and can
-  # service the worker's socket traffic. The case folding is passed resolved, so
-  # the worker never has to decide it a second time.
-  ( "$0" --worker $wflag ${icase:+-i} ${back:+-b} ${word:+--word} -- "$pat" \
-      >"${LVI_SEARCH_DEBUG:-/dev/null}" 2>&1 & )
-  exit 0
+  if [ -z "$pat" ]; then
+    store_get || exit 0                         # bare `/<CR>`: vi repeats the
+  else                                          # last search, and so do we
+    resolve_case "$pat"
+  fi
 fi
+[ -z "$fromstore" ] && store_put "$word" "$icase" "$pat"
 
-# --- worker ------------------------------------------------------------------
 # The buffer's filename (entries are file:line:text so cross-file tools share
 # the format). `path` is empty for a pathless buffer -- unsaved, stdin, scratch
 # -- so those entries carry no file and lvi-list jumps stay put. Safe because

@@ -37,27 +37,21 @@
 # spawn form the tool's header declares on its `Spawn:` line:
 #
 #   bg        :bg NAME                   detached, no terminal (most of contrib)
+#   run       :run NAME                  waited for, no terminal
 #   tty       :silent !NAME              a picker or pager that needs the tty
-#   wbuf      :silent !NAME, after a :wbuf   a tty picker over the live buffer
 #   filter    :.!NAME                    a `!` filter; widen the range to taste
 #   operator  :set operatorfunc=NAME     then g@{motion}
 #   none      nothing -- a backend, a helper, or run from your shell; a message
 #             says so
 #
-# The form matters, so the header owns it. A tool that calls back into the view
-# and waits for an answer deadlocks under `silent !`, since the view is
-# frozen waiting on it (lvi -w notices after two seconds and fails with an
-# error), and a tool that needs the terminal does nothing under `:bg`. A tool
+# The form matters, so the header owns it: a tool that needs the terminal does
+# nothing under `:bg`, and one that doesn't flashes the screen under `:!`. A tool
 # with no `Spawn:` line, someone else's lvi-* on your PATH, is seeded as `tty`.
 # (The prompt lands with no trailing space, for the dispatcher trim noted
 # above; type one.)
 #
-# WHERE THE ROWS COME FROM. A picker needs the terminal, so the map runs it
-# under `:silent !`, which freezes lvi's event loop -- a `map` read back over
-# the socket would deadlock (the same bind lvi-buf is in; see LVI_BUFS in
-# lvi(1)). So the keymap comes from $LVI_MAPS, which lvi exports to every child
-# it spawns, in `:map`'s own notation. Run from another terminal (-w WID) lvi is
-# live and $LVI_MAPS is unset, so we ask for `map` over the socket instead.
+# WHERE THE ROWS COME FROM. The key half is `:map`'s own listing, read over the
+# socket in the notation `:map` parses.
 #
 # The tool half needs no editor at all: it is `lvi-*` on $PATH, executable,
 # first spelling of each name winning as it would when run, with the one-line
@@ -73,7 +67,7 @@
 # other picker still gets the one-line purpose in the row itself.
 #
 # Config: LVI (client, default `lvi`), LVI_PICKER (fzf/fzy/sk, default fzf; may carry flags).
-# Needs a picker on PATH. Run from inside lvi ($LVI_WID/$LVI_MAPS exported);
+# Needs a picker on PATH. Run from inside lvi ($LVI_WID exported);
 # from elsewhere pass -w.
 #
 # Spawn: tty
@@ -107,15 +101,8 @@ want_wid=; [ "${1:-}" = "-w" ] && { want_wid=${2:-}; [ -n "$want_wid" ] || die "
 target=${want_wid:-${LVI_WID:-auto}}
 send() { "$LVI" -w "$target" --detach -- "$@"; }
 
-# $LVI_MAPS is the snapshot lvi handed us; -w from another terminal has no such
-# env, so ask the live view. An explicit -w always asks, so it can't offer the
-# spawning view's maps while aiming at a different one.
-if [ -n "${LVI_WID:-}" ] && [ -z "$want_wid" ]; then
-  maps=$LVI_MAPS
-else
-  maps=$("$LVI" -w "$target" -- map) || die "could not read the keymap over the socket"
-  [ "$maps" = "no mappings" ] && maps=
-fi
+maps=$("$LVI" -w "$target" -- map) || die "could not read the keymap over the socket"
+[ "$maps" = "no mappings" ] && maps=
 
 # Every executable lvi-* on PATH, one path per line, PATH order preserved. The
 # subshell contains IFS= : so the split doesn't leak into the rest of the run.
@@ -195,7 +182,7 @@ case $kind in
       bg)       send "normal :bg $key" ;;
       filter)   send "normal :.!$key" ;;
       operator) send "normal :set operatorfunc=$key" ;;
-      wbuf)     send "wbuf" "normal :silent !$key" ;;
+      run)      send "normal :run $key" ;;
       none)     send "msg lvi-cmd: $key is not run from the : line; see $key --help" ;;
       *)        send "normal :silent !$key" ;;
     esac

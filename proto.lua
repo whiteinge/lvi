@@ -27,11 +27,13 @@
 --- `:normal` inserting multi-line text). An old server treats the hello as an
 --- ordinary line and no-ops it through the ex fallthrough with an EMPTY
 --- payload -- which is exactly how a client detects it must stay on bare
---- lines. Bare lines remain valid forever, on every connection, handshake or
---- not: existing clients and the `echo ':w' > socket` idiom never break. The
---- handshake is gated (rather than %cmd being recognized unconditionally)
---- because a bare line reading "%cmd 5" is today a legal ex range command,
---- and only a client that asked for the new grammar should have it re-read.
+--- lines. The hello may carry a third word, the token of the job the client is
+--- running inside (see jobs.lua). Bare lines remain valid forever, on every
+--- connection, handshake or not: existing clients and the `echo ':w' > socket`
+--- idiom never break. The handshake is gated (rather than %cmd being
+--- recognized unconditionally) because a bare line reading "%cmd 5" is today a
+--- legal ex range command, and only a client that asked for the new grammar
+--- should have it re-read.
 
 local sys = require("sys")
 
@@ -39,6 +41,10 @@ local M = {}
 
 -- The request-side handshake line and the framed-request builder (see header).
 M.HELLO = "%hello 1\n"
+-- With the token of the job the client runs inside, if any (see jobs.lua).
+function M.hello(token)
+  return (token and token ~= "") and ("%hello 1 " .. token .. "\n") or M.HELLO
+end
 function M.request(cmd)
   return "%cmd " .. #cmd .. "\n" .. cmd
 end

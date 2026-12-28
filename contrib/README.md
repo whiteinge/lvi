@@ -86,48 +86,44 @@ mid-walk keeps your place rather than resetting the index to the top — and it 
 what makes `--jump` land on the next entry past the cursor rather than always the
 first.
 
-**Three spawn disciplines** — the reason the bindings differ:
+**Four spawn forms** — the reason the bindings differ:
 
 - `:silent !CMD` hands over the terminal (drops to and back from the alt screen).
   Use it only for tools that draw or read on their own — `lvi-open`'s picker,
   `lvi-buf`. A tool that only needs a *line* from the user doesn't need this:
   `:prompt / bg CMD` has the editor read it and pass it in `$LVI_INPUT`.
+- `:run CMD` takes no terminal, but the keys you type next wait for it. Use it when
+  the next thing you do depends on the result: `\=` then `:w` should save the
+  formatted text, so `lvi-fmt` is bound this way. It takes a range as `:bg` does.
 - `:bg CMD` runs detached with **no** terminal handover — no alt-screen flash. Use
   it for non-interactive tools fired by a map that may repeat (`map n :bg lvi-list
   next<CR>`). It's the same spawn `:on` hooks use. A leading address range
   (`:L1,L2bg CMD`) arrives as `$LVI_LINE1`/`$LVI_LINE2`, the non-mutating
   counterpart to a `[range]!` filter, so a tool can act on a typed line span
   without a bespoke command (`lvi-diff` moves a partial hunk this way, and
-`lvi-stagediff` stages one). The
-  `g@` operator is the same spawn driven from a *motion*: `:set operatorfunc=CMD`
-  then `g@{motion}` fires `CMD` over the span, adding `$LVI_COL1`/`$LVI_COL2` and
-  `$LVI_KIND` so a charwise operator can reach part of a line (`lvi-surround`,
-  `lvi-comment`).
-- **Self-backgrounding.** A tool that must *read* the buffer (`lvi-highlight`,
-  `lvi-search` via `%p`) can't do so synchronously from a `:silent !` child: lvi's
-  loop is frozen waiting on that child, so a foreground read would deadlock. They
-  double-fork a worker and return at once, letting lvi resume and service the
-  worker's socket I/O. `lvi-list` never reads the buffer, so it just fires
-  fire-and-forget jumps with `lvi -w --detach`.
+  `lvi-stagediff` stages one).
+- `g@{motion}` runs the command in `:set operatorfunc=CMD` over a motion's span. It
+  works like `:run`, so the next key acts on the result, and it exports the same
+  line range plus `$LVI_COL1`/`$LVI_COL2` and `$LVI_KIND`, so a charwise operator can
+  reach part of a line (`lvi-surround`, `lvi-comment`).
 
-…plus **`:wbuf`, the buffer-feeder** for the one case self-backgrounding can't
-cover: a tool that needs the terminal **and** the live buffer at once — an
-interactive picker built from *unsaved* text (`lvi-tags`). Self-backgrounding
-frees the loop but surrenders the tty the picker needs. So the binding snapshots
-the buffer to `$LVI_BUFFER` with `:wbuf` *before* handing over the tty, and the
-frozen picker reads that file: `map \tt :wbuf<CR>:silent !lvi-tags<CR>`. The
-manpage's *Shelling out* table lays the verbs side by side.
+Under any of them the tool can ask the view questions and wait for the answers: the
+view goes on serving its socket while the tool runs. So `lvi-tags` holds the
+terminal for its picker and still reads your unsaved text with `%p`. Send with
+`lvi -w --detach` when you don't need the reply.
 
-Each tool declares its discipline as the last line of its header, `Spawn:`
-followed by one word: `bg`, `tty` (`:silent !`), `wbuf` (`:wbuf` then
-`:silent !`), `filter` (a `!` range), `operator` (`operatorfunc` for `g@`), or
-`none` for a backend or helper you never run yourself. A tool with several
-subcommands names the form of its common case and its header covers the rest
-(`lvi-spell` is `bg`, but its `fix` picker wants the terminal). `lvi-cmd` reads
-the line to seed its prompt, because the wrong form fails: a tool that calls
-back over the socket and waits for the answer, run under `:silent !`, waits on
-a view that is waiting on it. (`lvi -w` notices after two seconds and exits
-with an error saying to use `:bg`.)
+A `:bg` tool that reads, works for a while, then edits has one more thing to get
+right, because you may have typed in between. Guard the edit with `:ifrev
+"$LVI_REV"`, which does nothing if the buffer has changed since the tool started
+(`lvi-fmt` does this). The manpage's *Shelling out* table lays the verbs side by
+side, and *Taking turns* covers what waits for what.
+
+Each tool declares its form as the last line of its header, `Spawn:` followed by
+one word: `bg`, `run`, `tty` (`:silent !`), `filter` (a `!` range), `operator`
+(`operatorfunc` for `g@`), or `none` for a backend or helper you never run
+yourself. A tool with several subcommands names the form of its common case and its
+header covers the rest (`lvi-spell` is `bg`, but its `fix` picker wants the
+terminal). `lvi-cmd` reads the line to seed its prompt.
 
 **Reactive hooks push; nothing polls.** `on change` (the buffer settled), `on
 write` (a `:w`), and `on scroll` (a keyboard move of the viewport top) are the
@@ -218,17 +214,17 @@ lines. One adapter idiom, two harnesses.
 These are the odd members of the family: the only tools lvi launches
 **synchronously and itself**, not via a map or a hook. When an operator meets
 `i`/`a KEY` with no builtin, or a key registered by `:motion` is pressed, lvi
-shells the tool out and *blocks* for its answer — the same discipline as a `:s`
+shells the tool out and the operator *waits* for its answer — the same discipline as a `:s`
 sent to the system `ex`, and for the same reason. Because the answer arrives
 through the ordinary coroutine path, `c` (change) enters insert mode exactly like
 a builtin `ci(`, and `d/foo` gets its range before the command ends. An async,
 socket-callback design (the tool phones the edit back in over `lvi -w`) was the
 first sketch and was dropped — a non-blocking channel can't cleanly hand you
 insert mode mid-edit, a list that arrives *after* the operator is no use to it,
-and blocking on a fast local filter is imperceptible. Both take the buffer text
+and waiting for a fast local filter is imperceptible. Both take the buffer text
 in a private temp file, the cursor 1-based in bytes, and the buffer's marks in
-`$LVI_MARKS` (one `MARK LINE COL` per line, since a blocked editor can't be asked
-for them). Both print one line:
+`$LVI_MARKS` (one `MARK LINE COL` per line), all from the same moment. If the tool
+fails, the first line of its stderr is shown. Both print one line:
 
 - `:textobj KEY CMD` → **`CMD TMPFILE i|a LINE COL`** → `char L1 C1 L2 C2`
   (charwise, inclusive, byte columns), `line L1 L2` (whole lines), or nothing for
@@ -645,7 +641,8 @@ so one `u` reverts the whole format, the cursor stays put (shifted by the
 line-delta of changes above it, `lvi-mirror`'s arithmetic), an
 already-formatted buffer is a true no-op that stays clean, and a formatter
 that chokes on a syntax error is a no-op (the failure lands in the `fmt`
-status segment). Bind `map \= :bg lvi-fmt<CR>` — vim's `=`, writ whole-buffer.
+status segment). Bind `map \= :run lvi-fmt<CR>` — vim's `=`, for the whole
+buffer. Your next keys wait for it, so `\=` then `:w` saves formatted text.
 Deliberately not an `on write` hook: that fires *after* the write, so it would
 re-dirty the buffer on every save. Format, then `:w`.
 
@@ -661,12 +658,6 @@ the view switches. `bn`/`bp` step cyclically and skip scratch buffers, so this
 is how you reach a man page or a `:cmdwin` without knowing its index, and how
 you get to the fourth file without pressing `bn` three times. Bind it: `map \b
 :silent !lvi-buf<CR>`.
-
-A picker needs the terminal, so it runs under `:silent !` — which freezes the
-event loop, so it can't ask for `ls` over the socket any more than `lvi-tags`
-can ask for `%p`. It reads the listing out of `$LVI_BUFS` instead, which lvi
-puts in every child's environment. Nothing can renumber the buffers while the
-picker holds the tty, so the index it picked is still the index it sends.
 
 ### `lvi-cmd` — find the binding you forgot
 
@@ -698,9 +689,8 @@ the spawn form from the tool's `Spawn:` line (below): `bg lvi-ftype`,
 Under fzf the preview pane runs `NAME --help`: the tool's full reference, beside
 its one-line summary.
 
-The keymap comes from `$LVI_MAPS`, the same trick as `lvi-buf`'s `$LVI_BUFS` and
-for the same reason — the picker holds the tty, so it cannot ask for `map` over a
-frozen socket. The tool half needs no editor at all. It is a `PATH` glob and a
+The keymap is `:map`'s own listing, read over the socket. The tool half needs no
+editor at all. It is a `PATH` glob and a
 read of each script's header, a few milliseconds with no forks, so it runs fresh
 every time and a tool you installed a minute ago is in the list.
 
@@ -718,8 +708,7 @@ PATH`, `lvi-e FILE`, and `lvi-r FILE` send the matching ex command to the
 running view, so every path argument gets your shell's own tab completion.
 This avoids bloating the editor with file and directory tab completion
 and allows you to use already-familiar shell tools, shortcuts, and path
-traversal. Note: the editor is frozen while you're in the shell, so the
-command lands after you exit.
+traversal. The command runs at once, and you see what lvi said to it.
 
 Three more commands act on the file itself rather than on a path argument.
 `lvi-mv DST` moves or renames the file and the buffer together, `lvi-rm`
@@ -730,10 +719,11 @@ silently recreates it at the old path. `lvi-mv` repoints with `:f`, which
 renames the buffer without writing it, so unsaved edits stay unsaved. That is
 the difference from `lvi-saveas`, which saves as part of renaming.
 
+`lvi-sudow` is the one that waits until you leave the shell, since `sudo` needs the
+terminal your shell has.
+
 `lvi-help` prints the whole set with recipes, and entering a shell-out prints a
-two-line banner pointing at it. The prompt tag has room to say you are in one
-but not what that costs: lvi is stopped behind you, and anything you send waits
-for your exit. Set `LVI_SHELL_BANNER` empty to silence the banner.
+one-line banner pointing at it. Set `LVI_SHELL_BANNER` empty to silence it.
 
 This will change the shell prompt to denote you're in an lvi shell and
 the file you were editing `(lvi foo.txt) $`.
@@ -745,9 +735,7 @@ and jumps to the one you pick. Because each row shows the tag's own definition
 line, scrolling the picker *is* a structural overview of the buffer — "jump
 to a function" or "what's in this file". It re-tags the **live buffer**,
 not from an on-disk`tags` file, so it reflects your unsaved, in-progress
-edits. Bind it: `map \tt :wbuf<CR>:silent !lvi-tags<CR>` (`:wbuf` snapshots
-the buffer so the picker can read it — see the spawn disciplines above; keep
-the `:wbuf` prefix, or the picker tags a stale earlier snapshot).
+edits. Bind it: `map \tt :silent !lvi-tags<CR>`.
 
 There is no `readtags` in the pipeline: `readtags` queries an on-disk
 `tags` file, but here ctags' own stdout *is* the query result — every tag
@@ -764,8 +752,8 @@ lands on the definition. Given a name it is vi's `:tag` — one hit is a jump,
 several open the picker, which is `:tselect`.
 
 ```
-map \tp :wbuf<CR>:silent !lvi-tagfile<CR>      " browse the project's tags
-map \tj :wbuf<CR>:silent !lvi-tagfile -c<CR>   " the tag under the cursor
+map \tp :silent !lvi-tagfile<CR>      " browse the project's tags
+map \tj :silent !lvi-tagfile -c<CR>   " the tag under the cursor
 ```
 
 The tags file is found by walking up from the file being edited (`tags`, then
@@ -785,11 +773,9 @@ matches itself. lvi-tagfile matches the string, anchored where the pattern's `^`
 and `$` say.
 
 When the tag lands in the buffer you are already editing, that match runs over
-the `:wbuf` snapshot instead of the file on disk, so the jump follows lines you
-have added since the last ctags run. Keep the `:wbuf` in the binding for that
-reason. It covers that one buffer only: a jump into a different file lvi holds
-with unsaved edits lands by the copy on disk, since the picker owns the
-terminal and lvi is frozen behind it.
+the live text instead of the file on disk, so the jump follows lines you have added
+since the last ctags run. It covers that one buffer only: a jump into a different
+file lvi holds with unsaved edits lands by the copy on disk.
 
 The jump is jump-class, so Ctrl-O walks back out of it. There is no tag stack
 to pop: the jumplist is lvi's only history.
@@ -885,9 +871,7 @@ on open) re-folds after edits — and because `:foldset` keeps the open/closed
 state of any range that survives the replacement, a re-run never re-closes
 the folds you opened.
 
-It reads the buffer, so it self-backgrounds (or bind it with `:bg`) for the same
-reason `lvi-highlight`/`lvi-search` do — see **Self-backgrounding** above. Any
-other fold policy (by syntax, by diff hunk, by `git` conflict markers) is the
+Any other fold policy (by syntax, by diff hunk, by `git` conflict markers) is the
 same shape: emit `L1,L2` pairs, hand them to `:foldset`.
 
 ### `lvi-man` — read manpages in lvi

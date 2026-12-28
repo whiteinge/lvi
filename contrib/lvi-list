@@ -187,14 +187,10 @@
 # NOT allow -- `we $ird.txt` is a real filename and an indented body line is
 # already what keeps prose out of a list.
 #
-# SPAWN DISCIPLINE: every socket call here is fire-and-forget (`lvi -w
-# --detach`). Stepping runs under `:silent !` with lvi's loop FROZEN waiting on
-# us, so a call that awaited a reply would deadlock; a detached jump/paint
-# buffers on the socket and lands when lvi resumes. lvi-list never reads the
-# buffer (the cursor lives in our sidecar, its world in $LVI_* env), so it never
-# needs a reply. `paint` also runs from `:on bufenter`, where the loop stays
-# live. Producers that must READ the buffer self-background instead; see
-# lvi-search. (contrib/README.md covers the three disciplines in full.)
+# SPAWN DISCIPLINE: every socket call here is `lvi -w --detach`. lvi-list never
+# reads the buffer (the cursor lives in our sidecar, its world in $LVI_* env), so
+# it has no reply to wait for, and stepping stays quick. (contrib/README.md
+# covers the spawn forms.)
 #
 # PREVIEW (two ways to read an entry): stepping echoes the current entry's TEXT
 # (its file:line[:col]: prefix stripped) to lvi's message line via :msg --

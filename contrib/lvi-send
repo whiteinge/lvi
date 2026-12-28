@@ -98,10 +98,7 @@ case "${1:-}" in
   *)     sub=$1; shift ;;
 esac
 
-# Everything this script pushes is fire-and-forget, and --detach is the spelling
-# that works from BOTH disciplines: under :bg the loop is live and it lands at
-# once, under `:silent !` the loop is frozen and it queues until we exit. Only
-# the buffer READ below is synchronous, and only :bg can afford it.
+# Everything this script pushes is fire-and-forget: there is no reply to wait for.
 send() { "$LVI" -w "$target_wid" --detach -- "$@" >/dev/null 2>&1; }
 
 # A missing backend is an error, not an empty success (an unreachable pane must

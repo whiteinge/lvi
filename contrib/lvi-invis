@@ -43,21 +43,14 @@
 #
 # Bindings (rc) -- \i is a menu, the toggle doubled as \ii:
 #     map \ii :bg lvi-invis<CR>                      " toggle the overlay
-#     map \ip :wbuf<CR>:silent !lvi-invis page<CR>   " exact bytes in less
+#     map \ip :silent !lvi-invis page<CR>            " exact bytes in less
 #     hi invistab   bg=236 pri=15                    " theme it, or nothing shows;
 #     hi invistrail bg=88  pri=15                    " pri lifts the marks above
 #     hi invisnbsp  bg=130 pri=15                    " syntax and list paint
 #
 # PAGE reads the BUFFER, not the file -- unsaved edits are where the question
-# comes up. Inside lvi it is a `:silent !` child, and lvi's loop is frozen
-# while it runs, so it cannot read the socket: the binding above snapshots
-# the buffer first (`:wbuf` -> $LVI_BUFFER, the lvi-tags pattern). Keep both
-# keystrokes in one map so the snapshot is never stale. From an outside shell
-# (`lvi-invis -w WID page`) the loop is live and it reads `%p` directly.
-#
-# SPAWN DISCIPLINES: `toggle`/`scan` self-background a --worker (reading the
-# buffer needs lvi's event loop -- same reason as lvi-highlight), so any
-# binding is safe. `page` needs the tty: bind it `:silent !`, after `:wbuf`.
+# comes up. It needs the tty, so bind it `:silent !`; `toggle` and `scan` don't,
+# so bind those `:bg`.
 #
 # CAVEATS (v1): extents are byte columns; among the unicode space zoo only
 # U+00A0 is scanned. Zero-width characters take no screen cell and a stray
@@ -69,7 +62,7 @@
 # with `$` even on a noeol buffer.
 #
 # Config: LVI (client, default `lvi`), LVI_INVIS_MAXBYTES (skip buffers larger
-# than this, default 262144), LVI_INVIS_DEBUG (file to capture worker stderr).
+# than this, default 262144).
 #
 # Spawn: bg
 
@@ -86,11 +79,9 @@ die() {
   exit 1
 }
 
-worker=; [ "$1" = "--worker" ] && { worker=1; shift; }
 want_wid=; [ "$1" = "-w" ] && { want_wid=${2:-}; shift 2; }
 sub=${1:-toggle}
 target=${want_wid:-${LVI_WID:-auto}}
-wflag=; [ -n "$want_wid" ] && wflag="-w $want_wid"
 
 # The socket path anchors our state files; resolve it the way lvi-list does.
 if [ -n "$LVI_SOCK" ] && [ -z "$want_wid" ]; then
@@ -108,9 +99,9 @@ hooked="$sock.invis.hooked"
 
 send() { "$LVI" -w "$target" --detach -- "$@"; }   # fire-and-forget (see header)
 
-# ---- worker: the actual scan (runs with lvi's loop live) ---------------------
-if [ -n "$worker" ]; then
-  [ -f "$flag" ] || exit 0            # toggled off while we were queued
+# ---- the scan ----------------------------------------------------------------
+invis_scan() {
+  [ -f "$flag" ] || exit 0            # the gate that makes the hooks no-ops
   text=$("$LVI" -w "$target" -- '%p') || die "cannot read view $target"
   nbytes=$(printf '%s' "$text" | wc -c)
   if [ "$nbytes" -gt "$MAXBYTES" ]; then
@@ -150,15 +141,9 @@ EOF
   # One round-trip: the paint (empty specs = clear -- one branch), plus
   # clearing any earlier over-cap segment.
   "$LVI" -w "$target" -- "$@" "status invis"
-  exit 0
-fi
-
-# ---- subcommands -------------------------------------------------------------
-invis_scan() {
-  [ -f "$flag" ] || exit 0                  # the gate that makes the hooks no-ops
-  ( "$0" --worker $wflag >"${LVI_INVIS_DEBUG:-/dev/null}" 2>&1 & )
 }
 
+# ---- subcommands -------------------------------------------------------------
 invis_on() {
   : > "$flag"
   if [ ! -f "$hooked" ]; then               # once per view; the hooks then stay
@@ -175,18 +160,11 @@ invis_off() {
 }
 
 invis_page() {
-  [ -t 1 ] || die "page needs the terminal; bind it :wbuf<CR>:silent !lvi-invis page<CR>"
-  if [ -n "${LVI_WID:-}" ] && [ -z "$want_wid" ]; then
-    # A `:silent !` child: lvi's loop is frozen, so read the :wbuf snapshot.
-    [ -n "${LVI_BUFFER:-}" ] && [ -f "$LVI_BUFFER" ] \
-      || die "no buffer snapshot; bind page as :wbuf<CR>:silent !lvi-invis page<CR>"
-    cat -vet -- "$LVI_BUFFER" | less "+${LVI_LINE:-1}g" -j.5
-  else
-    # An outside shell: the loop is live, read over the socket.
-    text=$("$LVI" -w "$target" -- '%p') || die "cannot read view $target"
-    line=$("$LVI" -w "$target" -- pos | cut -f1)
-    printf '%s\n' "$text" | cat -vet | less "+${line:-1}g" -j.5
-  fi
+  [ -t 1 ] || die "page needs the terminal; bind it :silent !lvi-invis page<CR>"
+  text=$("$LVI" -w "$target" -- '%p') || die "cannot read view $target"
+  line=${LVI_LINE:-}
+  [ -n "$line" ] && [ -z "$want_wid" ] || line=$("$LVI" -w "$target" -- pos | cut -f1)
+  printf '%s\n' "$text" | cat -vet | less "+${line:-1}g" -j.5
 }
 
 case "$sub" in

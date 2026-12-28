@@ -20,16 +20,17 @@ DESTDIR ?=
 LUAJIT  ?= luajit
 SCDOC   ?= scdoc
 INSTALL ?= install
-# luastatic is a single Lua script; point this at it however it is installed,
-# e.g. LUASTATIC='luajit /path/to/luastatic.lua'.
-LUASTATIC ?= luastatic
+# A single Lua script, vendored as a submodule. Build-time only, so it is not in
+# VENDOR and never installed. Absolute because `static` runs it from a scratch dir.
+LUASTATIC ?= $(LUAJIT) $(CURDIR)/vendor/luastatic/luastatic.lua
 LUAJIT_PC ?= luajit
 LUAJIT_A  ?= $(shell pkg-config --variable=libdir $(LUAJIT_PC))/libluajit-5.1.a
 LUAJIT_CFLAGS ?= $(shell pkg-config --cflags $(LUAJIT_PC))
 
 APPDIR  = $(LIBDIR)/lvi
-MODULES = buffer.lua bufs.lua client.lua config.lua disp.lua editor.lua \
-          ex.lua normal.lua path.lua proto.lua render.lua sys.lua term.lua
+# Every .lua at the top level is a runtime module. A glob, not a list: a list
+# went stale silently, and only an installed lvi noticed.
+MODULES = $(wildcard *.lua)
 # Vendored runtime modules, each installed at its repo-relative path. Mirrors
 # the vendor entry in lvi's package.path (lvi:12) -- change the two together.
 VENDOR  = vendor/argparse/src/argparse.lua

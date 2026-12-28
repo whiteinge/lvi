@@ -7,7 +7,7 @@
 # already commented it strips the comment, otherwise it adds one -- so the same
 # key comments and un-comments.
 #
-# A spawn operator: g@ fires it detached (like :bg), so it reads the span from
+# g@ runs it and your keys wait until it is done. It reads the span from
 # $LVI_LINE1/$LVI_LINE2 and edits back over the socket in one call (the splice, a
 # byte-exact cursor restore via :pos, then `fire` so change-hook consumers like
 # live highlighting see the new text). Commenting is line-wise, so $LVI_KIND and
@@ -47,7 +47,7 @@
 # or the distinct `gC` above. `g@@` and a count still work off the raw operator.
 #
 # Operates on bytes (LC_ALL=C). Debug: LVI_COMMENT_DEBUG=1 traces to stderr (g@
-# discards a spawn's stderr, so trace by invoking the script directly).
+# shows only a failure's first line, so trace by invoking the script directly).
 #
 # Spawn: operator
 

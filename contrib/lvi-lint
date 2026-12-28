@@ -69,14 +69,10 @@
 # cap) posts a `lint [...]` status segment instead -- idempotent across
 # re-fires, replaced by the next successful run's counter.
 #
-# It self-backgrounds a --worker like lvi-highlight: reading the buffer needs
-# lvi's event loop. Under `on write`/:bg the loop is live and the detach is
-# harmless; under a `:silent !` binding it is what prevents the deadlock.
-#
 # Config: LVI (client, default `lvi`), LVI_LINT_BACKEND (adapter name),
 # LVI_LINT_COLS (byte|char|display -- what the backend's columns count),
-# LVI_LINT_MAXBYTES (skip buffers larger than this, default 262144),
-# LVI_LINT_DEBUG (file to capture worker stderr). Needs lvi-list on PATH.
+# LVI_LINT_MAXBYTES (skip buffers larger than this, default 262144).
+# Needs lvi-list on PATH.
 #
 # Spawn: bg
 
@@ -86,7 +82,7 @@ LVI=${LVI:-lvi}
 MAXBYTES=${LVI_LINT_MAXBYTES:-262144}
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
-# Errors also go to the target's status line: the worker's stderr is discarded
+# Errors also go to the target's status line: our stderr is discarded
 # under every documented binding, so without :msge a failure looks like [0/0].
 die() {
   echo "lvi-lint: $*" >&2
@@ -110,10 +106,9 @@ fail() {
   exit 1
 }
 
-worker= want_wid= focus= jump=
+want_wid= focus= jump=
 while [ $# -gt 0 ]; do
   case $1 in
-    --worker) worker=1; shift ;;
     -w)       want_wid=${2:-}; [ -n "$want_wid" ] || die "-w needs auto|WID"; shift 2 ;;
     --focus)  focus=1; shift ;;
     --jump)   jump=1; shift ;;
@@ -121,17 +116,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 target=${want_wid:-${LVI_WID:-auto}}
-wflag=; [ -n "$want_wid" ] && wflag="-w $want_wid"
 
-# Detach the buffer-reading half; return at once so lvi's loop resumes and can
-# service the worker's socket traffic.
-if [ -z "$worker" ]; then
-  ( "$0" --worker $wflag ${focus:+--focus} ${jump:+--jump} >"${LVI_LINT_DEBUG:-/dev/null}" 2>&1 & )
-  exit 0
-fi
-
-# --- worker --------------------------------------------------------------------
-# Cheap checks first, buffer read last: under `on change` this worker re-runs on
+# Cheap checks first, buffer read last: under `on change` this re-runs on
 # every settle, and for a buffer that can't be linted at all (no name, no
 # backend, no adapter) pulling the whole text over the socket each time is pure
 # churn -- every round-trip is an event the editor repaints after.

@@ -14,11 +14,9 @@
 #   lvi-tagfile -w auto|WID   run from another terminal
 #
 # Bindings (rc):
-#     map \tp :wbuf<CR>:silent !lvi-tagfile<CR>      " browse the project's tags
-#     map \tj :wbuf<CR>:silent !lvi-tagfile -c<CR>   " the tag under the cursor
-# Run it under `:silent !` -- the picker needs the tty -- and keep the `:wbuf`:
-# the snapshot it writes is what keeps a jump inside the file you are editing
-# landing on the right line (see RE-FINDING A TAG).
+#     map \tp :silent !lvi-tagfile<CR>      " browse the project's tags
+#     map \tj :silent !lvi-tagfile -c<CR>   " the tag under the cursor
+# Run it under `:silent !`: the picker needs the tty.
 #
 # FINDING THE TAGS FILE. $LVI_TAG_FILE names one outright. Otherwise we walk up
 # from the directory of the file being edited looking for `tags`, then `.tags`,
@@ -48,13 +46,11 @@
 # ctags escapes only `\` and the `/` delimiter, so the rest of the definition
 # goes in raw. Read as a regex, a definition containing `[*.]` matches something
 # else; read as a string, it matches itself. The file searched is the one on
-# disk, except when the tag lands in the buffer you are editing and the binding
-# dumped it with `:wbuf`: then the match runs over that snapshot ($LVI_BUFFER),
-# so a jump within the file lands on the right line after you have added or
-# deleted lines above it. Only that one buffer: a jump into a DIFFERENT file
-# that lvi holds with unsaved edits lands by the copy on disk, because the
-# picker owns the terminal and lvi is frozen behind it, with no way to hand
-# that buffer over.
+# disk, except when the tag lands in the buffer you are editing: then the match
+# runs over the live text, read over the socket, so a jump within the file lands
+# on the right line after you have added or deleted lines above it. Only that one
+# buffer: a jump into a DIFFERENT file that lvi holds with unsaved edits lands by
+# the copy on disk, since `:p` prints the current buffer only.
 #
 # The jump is jump-class (`:pos ... jump`), so Ctrl-O walks back out of it and
 # `''` returns to where you set off from. There is no tag stack to pop: lvi has
@@ -64,9 +60,9 @@
 # carry flags), LVI_READTAGS (readtags binary, default `readtags`; part of
 # Universal Ctags), LVI_TAG_FILE (tags file to query, skipping the upward walk).
 # Needs readtags and a picker on PATH. Run from inside lvi ($LVI_WID/$LVI_FILE/
-# $LVI_CWORD/$LVI_BUFFER exported); from elsewhere pass -w and cd to the tree.
+# $LVI_CWORD exported); from elsewhere pass -w and cd to the tree.
 #
-# Spawn: wbuf
+# Spawn: tty
 
 # -h/--help: print this script's header comment (its full reference), then exit.
 case ${1:-} in -h|--help) exec awk 'NR==1&&/^#!/{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;; esac
@@ -260,17 +256,18 @@ PAT=$(printf '%s\n' "$row" | cut -f8-); export PAT
 # moved out from under the pattern too, and an address with no pattern at all
 # (`ctags --excmd=number`) is the number and nothing else.
 #
-# In the file being edited the search runs over the buffer snapshot: the tags
-# file is as old as the last ctags run, the snapshot is as new as this press.
+# In the file being edited the search runs over the live buffer: the tags file is
+# as old as the last ctags run, the buffer is as new as this press.
 same=0
 [ -n "$curfile" ] && [ "$(canonpath "$curfile")" = "$abs" ] && same=1
 # A tags file outlives the tree it indexed. Say so rather than letting `:e` open
 # an empty buffer on a path that is no longer there.
 { [ "$same" = 1 ] || [ -f "$abs" ]; } || fail "$rel is gone (re-run ctags)"
 if [ -n "$PAT" ]; then
-  src=$abs
-  { [ "$same" = 1 ] && [ -n "${LVI_BUFFER:-}" ] && [ -f "$LVI_BUFFER" ]; } && src=$LVI_BUFFER
-  hit=$(awk -v as="${anch%?}" -v ae="${anch#?}" -v hint="${line:-0}" '
+  text() {
+    if [ "$same" = 1 ]; then "$LVI" -w "$target" -- %p; else cat -- "$abs"; fi
+  }
+  hit=$(text | awk -v as="${anch%?}" -v ae="${anch#?}" -v hint="${line:-0}" '
     BEGIN { p = ENVIRON["PAT"]; n = length(p); best = 0 }
     {
       if (as && ae)  ok = ($0 == p)
@@ -284,7 +281,7 @@ if [ -n "$PAT" ]; then
         if (best == 0 || d < bd) { best = NR; bd = d } else { print best; exit }
       }
     }
-    END { if (best) print best }' "$src" 2>/dev/null)
+    END { if (best) print best }' 2>/dev/null)
   [ -n "$hit" ] && line=$hit
 fi
 [ -n "$line" ] || fail "$rel no longer has that definition (re-run ctags)"

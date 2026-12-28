@@ -41,11 +41,9 @@ CONTROL SOCKET*).
 	to standard output, errors to standard error.
 
 *-d*, *--detach*
-	Client mode: send without waiting for replies (fire-and-forget). Use this
-	when a command driven from inside the same editor would otherwise deadlock
-	the single-threaded loop. Without it, a client run by a shell-out of the
-	view it targets fails after two seconds, rather than wait forever on a
-	view that is waiting on it (see *LVI_BUSY*).
+	Client mode: send without waiting for replies. For a command that must wait
+	its turn (see *Taking turns* under *THE CONTROL SOCKET*) when you don't
+	want to wait with it.
 
 *-l*, *--list*
 	List running views as _wid_<TAB>_socket-path_<TAB>_file_, one per line, and
@@ -184,7 +182,9 @@ _operator_*i*_object_, _operator_*a*_object_
 
 *g@*
 	Hand the span of a motion or text object to the external *operatorfunc*
-	command (see *set*), spawned in the background as *:bg* does. Where *!* and
+	command (see *set*). Your keys wait for it, as they do under *:run*, so the
+	next command acts on the result. A failure shows the first line of its
+	standard error, and *Ctrl-C* cancels it. Where *!* and
 	*gq* filter the lines through a command and splice its output back, *g@*
 	exports the span through the environment and lets the tool edit over the
 	socket, so it can reach part of a line. *g@@* acts on the current line
@@ -534,13 +534,6 @@ spaces and tabs included.
 	name, or a file changed on disk since last read (see *w!*), is an error and
 	no quit happens; *!* forces past changed-on-disk files.
 
-*wbuf*
-	Snapshot the live buffer (unsaved edits and all) to *$LVI_BUFFER*, a per-view
-	scratch file in the child environment. Leaves the buffer's own file and
-	modified state untouched -- it just hands the current text to a child. The
-	companion to *silent !* for a tool that needs both the terminal and the live
-	buffer; see *Shelling out* below and *contrib/lvi-tags*.
-
 *q*, *q!*, *qa*[*!*]
 	Quit (current view / all views); *!* discards unsaved changes.
 
@@ -567,9 +560,8 @@ spaces and tabs included.
 	*%* current, *+* modified, *s* scratch, *=* readonly. The *s* slot is how you
 	tell which buffers the walk above skips. Slots are positional, so read one by
 	index or match it with a glob; a later release may append a slot, but will not
-	move one. The same field reaches a hook as *$LVI_FLAGS*, and the whole listing
-	reaches a child as *$LVI_BUFS* (see *ENVIRONMENT*), which is how
-	*contrib/lvi-buf* puts the buffer list in a fuzzy picker.
+	move one. The same field reaches a hook as *$LVI_FLAGS*. *contrib/lvi-buf* puts the
+	listing in a fuzzy picker.
 
 *n* [_file_...], *N*, *rew*, *last*, *args*
 	The ex file-walk commands, which in lvi are the buffer walk above: *n* (also
@@ -625,26 +617,37 @@ spaces and tabs included.
 
 *sh*
 	Run an interactive shell (*$SHELL*, else *sh*; alias *shell*); exit it to
-	return to the editor. Because the view's id is in the environment, this
-	doubles as the path-completion escape hatch: build a path with your shell's
-	own completion and history, queue a write for the editor you came from --
-	*lvi -w "$LVI_WID" -d -- "w $PWD/notes.txt"* -- and *exit*; it executes
-	the moment you return. The *-d* (detach) matters: like every terminal
-	shell-out, *sh* freezes the event loop while it runs, so a synchronous
-	*lvi -w* would sit waiting on an editor that answers only after you exit.
-	_contrib/lvi-shell.sh_ wraps that pattern in ready-made functions
-	(*lvi-saveas*, *lvi-mv*, *lvi-rm*, and friends; *lvi-help* lists them), tags
-	the shell prompt -- *(lvi foo.txt)* -- and says on the way in that the editor
-	is parked, so it is never forgotten.
+	return to the editor. The view goes on answering its socket while you are in
+	it, so this doubles as the path-completion escape hatch: build a path with
+	your shell's own completion and history, and send the write from there with
+	*lvi -w "$LVI_WID" -- "w $PWD/notes.txt"*. _contrib/lvi-shell.sh_ wraps that
+	pattern in ready-made functions (*lvi-saveas*, *lvi-mv*, *lvi-rm*, and
+	friends; *lvi-help* lists them) and tags the shell prompt with the file name
+	so you don't forget which shell you are in.
+
+\[_range_]*run* _cmd_
+	Run a shell _cmd_ and wait for it, WITHOUT handing over the terminal. Keys
+	you type meanwhile are kept and run in order once it finishes, so *run
+	lvi-fmt* followed by *:w* saves the formatted text. Its output is shown as
+	any ex command's is. On failure you see the first line of its standard
+	error. *Ctrl-C* cancels it and drops the keys typed before the *Ctrl-C*. A
+	range is exported as it is for *bg*.
 
 \[_range_]*bg* _cmd_
 	Run a shell _cmd_ detached, output discarded, WITHOUT handing over the
 	terminal -- so, unlike *!*/*silent !*, no alt-screen flash. For
 	non-interactive tools driven by a map that may fire repeatedly (e.g.
-	*map n :bg lvi-list next<CR>*); a _cmd_ needing the tty must use *!*. A
+	*map n :bg lvi-list next<CR>*); a _cmd_ needing the tty must use *!*. Nothing
+	waits for it, so you can type while it works (see *ifrev* below). A
 	leading address range is resolved and exported as *LVI_LINE1*/*LVI_LINE2*
 	(the non-mutating counterpart to the *!* filter), so a tool can act on a
 	typed line span; without a range both are empty.
+
+*ifrev* _rev_ _command_
+	Run ex _command_ only if the buffer is unchanged since _rev_, the value
+	*$LVI_REV* had when the tool was started; otherwise fail with "buffer
+	changed". For a *bg* tool that reads the buffer, works for a while, then
+	edits it: without this its edit can land on text you have typed since.
 
 *prompt* _prompt_ _cmd_
 	Read a line from the keyboard, showing _prompt_ before it, then run _cmd_
@@ -689,12 +692,12 @@ spaces and tabs included.
 	with it. So keys that END by submitting a prompt need something after the
 	return: send *:normal /pat*<CR>*0*, not *:normal /pat*<CR>. Without it the
 	prompt is left open, and since a prompt is mid-command, every later *:normal*
-	is held behind it forever -- only a keystroke at the terminal can close it.
+	from the socket waits until a keystroke at the terminal closes it.
 
-	Over the socket, _keys_ run immediately only when the interpreter is parked
-	between commands; if they arrive mid-command (an operator awaiting its motion,
-	insert mode, a prompt) they are held and replayed at the next command
-	boundary, so a background tool can never turn a half-typed *d* into *dG*.
+	Over the socket, _keys_ run only between commands. If the keyboard is
+	mid-command (an operator awaiting its motion, insert mode, a prompt) they
+	wait until it isn't, so a background tool can never turn a half-typed *d*
+	into *dG*. The reply comes after the keys have run.
 
 *u*, *redo*
 	Undo, redo.
@@ -777,8 +780,8 @@ spaces and tabs included.
 		the width per file type see *lvi-ftype*(_contrib_), and to mark what runs
 		past it, *lvi-hl-col*(_contrib_).
 	*operatorfunc*=_command_ (*opfunc*)
-		The shell command *g@*_motion_ spawns over the span (empty by default,
-		so *g@* is a no-op until set). Run detached like *:bg*, with the span in
+		The shell command *g@*_motion_ runs over the span (empty by default,
+		so *g@* is a no-op until set). Run as *:run* does, with the span in
 		the environment: *$LVI_LINE1* and *$LVI_LINE2* (the line span, always),
 		plus *$LVI_COL1*/*$LVI_COL2* (1-based byte columns, inclusive) and
 		*$LVI_KIND* (*char* or *line*) for a charwise motion. The value runs
@@ -803,7 +806,6 @@ spaces and tabs included.
 	With no _rhs_, *map* is a display instead: bare it lists every binding as
 	_lhs_<TAB>_rhs_ rows sorted by _lhs_, and *map* _lhs_ shows the one row.
 	Rows come back in the notation above, so one pastes straight into an rc.
-	Children get the same rows in *$LVI_MAPS* (see *ENVIRONMENT*);
 	*contrib/lvi-cmd* is a picker over them.
 
 *hl* _group_ [_L_:_C1_-_C2_ ...]
@@ -896,13 +898,13 @@ spaces and tabs included.
 	Register a custom text object on the single character _key_, used after
 	*i*/*a* in operator-pending mode (*di*_key_, *ca*_key_); no _cmd_
 	unregisters it, and a builtin object of the same key always wins. _cmd_ is a
-	filter lvi runs synchronously -- the same blocking discipline as a *s* sent
-	to the system ex -- so the operator (including *c*, which enters insert
-	mode) applies through the ordinary path, exactly like a builtin object. It
-	is invoked *cmd TMPFILE i|a LINE COL* (buffer text in a private temp file,
+	filter, and the operator waits for its answer, as a *s* waits for the system
+	ex. So the operator (including *c*, which enters insert mode) applies
+	through the ordinary path, exactly like a builtin object. It is invoked *cmd TMPFILE i|a LINE COL* (buffer text in a private temp file,
 	cursor 1-based in bytes) and prints one line: *char L1 C1 L2 C2* for a
 	charwise inclusive byte range, *line L1 L2* for whole lines, or nothing for
-	no object. The view's marks are in *LVI_MARKS* (see *ENVIRONMENT*).
+	no object. If it fails, the first line of its standard error is shown. The
+	view's marks are in *LVI_MARKS* (see *ENVIRONMENT*).
 	*contrib/lvi-textobj-tag* implements HTML *it*/*at* this way,
 	teaching lvi no HTML; see *contrib/README.md*.
 
@@ -932,7 +934,8 @@ spaces and tabs included.
 	  first non-blank.
 	- *err TEXT* -- no target, with _TEXT_ on the message line (vi's "Pattern not
 	  found").
-	- Nothing at all -- no target and nothing to say, a silent no-op.
+	- Nothing at all -- no target and nothing to say, a silent no-op. (If it
+	  failed, the first line of its standard error is shown.)
 
 	*contrib/lvi-search --motion* is search as a motion, in POSIX BREs; see
 	*contrib/README.md*. A *map* on the same key does not conflict with it. Maps
@@ -951,8 +954,8 @@ spaces and tabs included.
 	register name may be backed. _name_ with no clause clears the backend; the two
 	directions are independent, set on one line or two in either order (a later
 	call merges them). Each command runs to the other keyword or end of line, so it
-	may hold spaces and pipes. The shell-out is synchronous and tty-free (a
-	clipboard tool returns instantly); a put of text carrying newlines pastes
+	may hold spaces and pipes. The yank or put waits for it, and it gets no
+	terminal; a put of text carrying newlines pastes
 	linewise.
 
 *registers* [_names_], *reg*, *display*
@@ -1094,37 +1097,28 @@ spaces and tabs included.
 ## Shelling out -- which verb
 
 ```
-COMMAND        TERMINAL   LVI BLOCKED   typical use
-!cmd           yes        yes           run and watch it (:!make, :!git log)
-[range]!cmd    yes        yes           filter lines through cmd (:%!sort)
-sh             yes        yes           a full shell; exit to return
-bg cmd         no         no            detached; drives the view back as it runs
-
-silent !cmd    yes        yes           like !, for a picker -- output dropped
-wbuf           --         --            snapshot the buffer for a picker to read
+COMMAND        TERMINAL   YOUR KEYS WAIT   typical use
+!cmd           yes        yes              run and watch it (:!make, :!git log)
+silent !cmd    yes        yes              a picker: no Press-ENTER afterwards
+sh             yes        yes              a full shell; exit to return
+run cmd        no         yes              a tool whose result you need next (:run lvi-fmt)
+bg cmd         no         no               a tool you don't need to wait for
+[range]!cmd    no         yes              filter lines through cmd (:%!sort)
 ```
 
-(*wbuf* is not a shell-out -- it prepares the buffer for one, hence the dashes.)
+Two questions pick the verb. Does it need the terminal: a prompt, a picker (fzf),
+a pager, or output you want to watch? Then *!*, or *silent !* for a picker.
+Otherwise, do you want the keys you type next to wait for its result? Then *run*;
+if not, *bg*.
 
-Two questions pick the verb. First: does it need the terminal -- a prompt, a
-picker (fzf), a pager, or you just want to watch its output? Then *!*, or
-*silent !* when it is a picker whose choice matters and not its output; either
-way lvi is blocked until it exits. Second: does it instead reach back to change
-the view as it runs -- move the cursor, set a highlight, update a list? Then
-*bg*, which never blocks (so those updates land at once, with no full-screen
-flash) but gets no terminal. Run such a tool under *!* instead and it waits
-on lvi while lvi waits on it; *lvi -w* gives up after two seconds and says
-to use *bg*.
+Whichever you pick, the command can call back with *lvi -w* and get an answer: only
+your keys wait, not the view. So a picker can read your unsaved text while it holds
+the terminal (see *contrib/lvi-tags*):
 
-When it needs both at once -- an interactive picker built from your *unsaved*
-text (see *contrib/lvi-tags*) -- the terminal verbs block lvi, so the tool
-cannot ask for the buffer back. Snapshot it to a file first, then let the
-blocked tool read the file:
+	map \\tt :silent !lvi-tags<CR>
 
-	map \\tt :wbuf<CR>:silent !lvi-tags<CR>
-
-*wbuf* writes the live buffer (unsaved edits and all) to *$LVI_BUFFER*, a
-scratch path in the tool's environment.
+*Ctrl-Z* is the exception. It stops lvi like any other job, socket included, until
+you *fg* it.
 
 # WITHOUT VISUAL MODE
 
@@ -1258,6 +1252,27 @@ Over the socket, ex commands are sent *without* the leading colon. A running
 editor exports *LVI_WID* and *LVI_SOCK* into its child environment, so a program
 launched from *:!* -- or you, from a *:sh* shell -- can drive the same view back
 (see *contrib/lvi-open*).
+
+## Taking turns
+
+The keyboard and each connection have their own queue of commands. One that has to
+wait holds up its own queue and nothing else, so the view always answers. A
+connection waits only for these:
+
+- *The text*, while a command whose output will change it is running: a filter,
+  *r !*, a command delegated to *ex*, a text object, completion. Commands that only
+  read (*p*, *ls*, *marks*) or draw (*hl*, *status*, *msg*) don't wait.
+- *The terminal*, for a second *!* while one is running, until its Press-ENTER is
+  answered.
+- *The keyboard*, for *normal*, until it is between commands.
+- *Everything*, for *q* and the other quitting commands, so that a script can't
+  close lvi under a running command. A *:q* you type yourself waits only for what
+  the keyboard is waiting for.
+
+You get an error only where waiting could never end: a program asks for something
+that lvi can't give until that same program exits. A filter that sends *:d* to the
+view it is filtering is the usual case. Send it with *--detach* and it waits its
+turn instead, since the program is not waiting for the reply.
 
 On the wire, a connection carries newline-delimited command lines; responses
 come back length-framed and binary-safe (so *%p* output can never corrupt the
@@ -1457,10 +1472,11 @@ below, with the happy-path rc lines that turn it on:
 
 *lvi-fmt* -- format the buffer
 	Run the file's formatter over the live buffer and splice back only the changed
-	window (cursor stays put, one undo reverts, already-formatted is a no-op):
+	window (cursor stays put, one undo reverts, already-formatted is a no-op).
+	Under *run*, a *:w* typed right after it waits for the formatted text:
 
 	```
-	map \\= :bg lvi-fmt<CR>
+	map \\= :run lvi-fmt<CR>
 	```
 
 *lvi-open* -- open a file
@@ -1481,7 +1497,7 @@ below, with the happy-path rc lines that turn it on:
 
 *lvi-cmd* -- find the binding you forgot
 	The same picker over your own configuration: every key you have mapped
-	(read from *$LVI_MAPS*) and every *lvi-*\* tool on *$PATH*, in one list.
+	and every *lvi-*\* tool on *$PATH*, in one list.
 	Picking a binding presses it; picking a tool seeds the *:* prompt, in the
 	spawn form its header declares, since only you know whether it wants a
 	range or arguments. A binding you press daily needs no help, but the one
@@ -1504,10 +1520,10 @@ below, with the happy-path rc lines that turn it on:
 
 *lvi-tags* -- jump to / outline symbols
 	Fuzzy-pick the current file's ctags tags -- a jump-to-symbol and a file
-	outline in one key. *:wbuf* snapshots the live buffer for the picker to read:
+	outline in one key. It tags the live buffer, unsaved edits included:
 
 	```
-	map \\tt :wbuf<CR>:silent !lvi-tags<CR>
+	map \\tt :silent !lvi-tags<CR>
 	```
 
 *lvi-tagfile* -- jump to any tag in the project
@@ -1518,14 +1534,14 @@ below, with the happy-path rc lines that turn it on:
 	default *tags=./tags,tags*):
 
 	```
-	map \\tp :wbuf<CR>:silent !lvi-tagfile<CR>
-	map \\tj :wbuf<CR>:silent !lvi-tagfile -c<CR>
+	map \\tp :silent !lvi-tagfile<CR>
+	map \\tj :silent !lvi-tagfile -c<CR>
 	```
 
 	Where lvi-tags re-tags the live buffer, this reaches every file ctags
-	indexed, and is as fresh as the last ctags run. Keep the *:wbuf*: a tag that
-	points into the buffer you are editing is re-found in that snapshot, so the
-	jump follows lines you have added since. Ctrl-O walks back out -- the
+	indexed, and is as fresh as the last ctags run. A tag that points into the
+	buffer you are editing is re-found in the live text, so the jump follows
+	lines you have added since. Ctrl-O walks back out -- the
 	jumplist is lvi's only history, and there is no tag stack.
 
 *lvi-lsp* -- ask a language server
@@ -1713,21 +1729,14 @@ set -- every binding, theme, and variant -- and each tool's *-h* (or
 *LVIRC*, *XDG_CONFIG_HOME*
 	Locate the rc file (see *CONFIGURATION*).
 
-*LVI_WID*, *LVI_SOCK*, *LVI_BUFFER*
-	The current view's id, socket path, and *wbuf* scratch path, exported to
-	child processes (static for the life of the view). *LVI_BUFFER* names where
-	*:wbuf* snapshots the live buffer for a *silent !* tool to read (see
-	*Shelling out* under *EX COMMANDS*).
+*LVI_WID*, *LVI_SOCK*
+	The current view's id and socket path, exported to child processes (static
+	for the life of the view).
 
 *LVI_BUSY*
-	A token set for every child lvi waits on (*!*, *sh*, a filter, a
-	*register* backend, completion) and kept, for as long as it waits, in the
-	*.busy* file beside the socket; absent from the detached spawns (*bg*,
-	*on* hooks, the *g@* operator). *lvi -w* reads both: aimed at its own
-	view (*LVI_SOCK*) with its token still in that file after two seconds,
-	it is a child the view is blocked on, so it fails with an error instead
-	of hanging, and leaves the reason for the status line. A *bg* child, or
-	a worker a *!* child left running, waits as long as it takes.
+	A private token naming the command a child was started by. *lvi -w* passes it
+	back, which is how lvi recognizes a request it could never answer (see
+	*Taking turns* under *THE CONTROL SOCKET*). Don't set it.
 
 *LVI_QUICKFIX*
 	The _errorfile_ given with *-q*, exported for the *ready* hook to load (see
@@ -1757,20 +1766,6 @@ set -- every binding, theme, and variant -- and each tool's *-h* (or
 	case $LVI_FLAGS in *s*) exit 0 ;; esac
 	```
 
-*LVI_BUFS*
-	The buffer list as *ls* prints it, one buffer per line. A child gets it without
-	asking, which matters for a tool holding the terminal under *:silent !*: the
-	event loop is frozen, so it cannot read *ls* back over the socket, and nothing
-	can renumber the buffers while it holds the tty, so an index read off the
-	snapshot is still valid when it sends *b* _N_. *contrib/lvi-buf* is that tool.
-
-*LVI_MAPS*
-	The keymap as *map* prints it, one _lhs_<TAB>_rhs_ binding per line; empty
-	when nothing is bound. Handed over for the same reason as *LVI_BUFS*: a
-	picker over your own bindings holds the terminal, so it cannot ask for
-	*map* over the socket. Rows are in *map*'s own notation, so a child can
-	hand an _lhs_ back to *normal*. *contrib/lvi-cmd* is that tool.
-
 *LVI_REV*, *LVI_LINEMAP*, *LVI_LINEMAP_BASE*
 	The line journal, for a tool holding stored line numbers (a quickfix list, a
 	search, a linter's findings). Every edit above a stored line invalidates it,
@@ -1787,10 +1782,7 @@ set -- every binding, theme, and variant -- and each tool's *-h* (or
 	The log is bounded. *LVI_LINEMAP_BASE* is the oldest stamp it can still
 	answer: when your stamp is below it, or names a different buffer, the history
 	you need has been dropped and the honest move is to re-run whatever produced
-	the data rather than to guess. Handed over in the environment for the reason
-	*LVI_BUFS* is, with one addition: a tool bound to *:!* freezes the event loop,
-	and where a stale line number is merely wrong, a socket read that never
-	returns would hang the editor.
+	the data rather than to guess. *LVI_REV* is also what *ifrev* takes.
 
 *LVI_EVENT*
 	The event name (*change*, *write*, ...) while an *:on* hook's command runs;
@@ -1806,8 +1798,8 @@ set -- every binding, theme, and variant -- and each tool's *-h* (or
 *LVI_MARKS*
 	Every mark set in the current buffer, one per line as _mark_ _line_ _col_
 	(both 1-based, _col_ in bytes), while a *textobj* or *motion* command runs;
-	empty for every other child. The editor is blocked on those commands, so
-	they cannot ask for *:marks* over the socket. Uppercase marks owned by an
+	empty for every other child. They are from the same moment as the text and
+	cursor the command is handed. Uppercase marks owned by an
 	*on markset* tool are not in it.
 
 *LVI_COMPL_TOKEN*, *LVI_COMPL_LINE*, *LVI_COMPL_DIR*, *LVI_COMPL_KIND*
